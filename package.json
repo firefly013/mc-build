@@ -1,0 +1,26 @@
+{
+  "name": "mc-build",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "把 LLM 写的 JavaScript 脚本编译成标准建筑文件（.schem Sponge v3），带多视角出图、校验与自检。供任意 agent 通过 CLI 驱动。",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "bin": {
+    "mc-build": "./src/cli.mjs"
+  },
+  "scripts": {
+    "build": "node src/cli.mjs build",
+    "test": "node scripts/run-all-tests.mjs",
+    "typecheck": "tsc --noEmit -p jsconfig.json"
+  },
+  "dependencies": {
+    "canvas": "3.2.3",
+    "minecraft-data": "3.111.0"
+  },
+  "devDependencies": {
+    "minecraft-block-reader": "^2.1.0",
+    "nucleation": "^0.10.24"
+  }
+}
