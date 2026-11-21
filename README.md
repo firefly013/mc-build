@@ -115,6 +115,7 @@ BBBBBBBBBBBBBSSSPPGGGGGGGWWWWWWWWAAAAAAAAAAAAAAAAAWWWWDDDDWWWWWSSSBBBBBBBBBBBB
 | 📐 | **正交/透视双投影** | 判断开间大小用正交，看空间感切透视；支持自由相机 `--eye` / `--target` |
 | 📦 | **双格式产出** | Sponge **v3**（WorldEdit）与 **v2**（Baritone `#build` 能读，v3 它不认） |
 | 🧩 | **分组与构件** | `beginGroup` / `endGroup` 分组统计与高亮，`defineComponent` 定义可复用构件 |
+| 🧭 | **施工计划** | `emit` 把成品变成 `/fill` + `/setblock` 命令或方块清单，命令与手工两种执行器共用 |
 | 🔍 | **客观自检** | 合法性、全空、悬空、与地面不连通、楼梯支撑，全部给出**坐标簇**而非笼统计数 |
 
 ---
@@ -231,6 +232,7 @@ mc-build preview <in.schem>   -o <out.png>   [--view NAME | --azimuth D --elevat
                               [--orbit N] [--persp [--fov D]] [--ruler [STEP]] [--ascii]
 mc-build check   <in.schem>   [--json]
 mc-build assets  <dir>        [--json]
+mc-build emit    <in.schem>   [--origin x,y,z] [--clear-air] [--max-fill N] [--json] [-o FILE]
 ```
 
 ### `build` —— 编译并自检
@@ -261,6 +263,28 @@ mc-build assets  <dir>        [--json]
 
 **为什么默认正交**：判断开间大小、比例是否走样，正交才不会骗人。要看空间感再切 `--persp`。
 
+### `emit` —— 施工计划
+
+把 `.schem` 翻译成可执行的放置动作，两种消费者共用同一份计划：
+
+- 命令执行器：`/fill` + `/setblock`（需要 op，瞬间完成）；
+- 手工执行器：逐块放置（以玩家身份，需要材料）。
+
+同一状态的格子会贪心合并成长方体，所以一片同料地面是一条 `/fill`，而不是几千条 `/setblock`。
+实测 `examples/house.js`（1176 格、15 种状态）：**48 条 fill + 13 条 setblock**。
+
+| 参数 | 说明 |
+|---|---|
+| `--origin x,y,z` | 局部 `(0,0,0)` 放在世界的哪个坐标；默认用文件里的 origin |
+| `--clear-air` | 空气也写（清场）；默认只写非空气方块 |
+| `--max-fill N` | 单条 `/fill` 的方块上限，默认 32768（原版硬限制） |
+| `--json` | 输出完整计划（命令、方块清单、统计） |
+| `-o FILE` | 把计划写成 JSON 文件 |
+
+原版聊天包最长 256 字符：超长命令不会被截断，而是列进 `tooLong` 并让退出码为 1。
+
+`emit` 只产出计划，**不连接服务器、不执行任何命令**——执行由调用方决定。
+
 ---
 
 ## Builder API 速查
@@ -271,7 +295,7 @@ mc-build assets  <dir>        [--json]
 
 | 方法 | 说明 |
 |---|---|
-| `fill(x1, y1, z1, x2, y2, z2, type)` | 实心长方体（含端点） |
+| `fill(x1, y1, z1, x2, y2, z2, type)` | 实心长方体；**终点不包含**（同 `slice`），某轴起点===终点时按单层 |
 | `set(x, y, z, typeStr, opts?)` | 单格写入 |
 | `get(x, y, z)` | 读单格（越界返回空气） |
 | `walls(x1, y1, z1, x2, y2, z2, type)` | 四面墙（无顶无底） |
@@ -361,7 +385,7 @@ mc-build assets  <dir>        [--json]
 ```
 mc-build/
 ├── src/
-│   ├── cli.mjs            # 命令行入口：build / preview / check / assets
+│   ├── cli.mjs            # 命令行入口：build / preview / check / assets / emit
 │   ├── jsrun.mjs          # L0 执行层：node:vm 沙箱 + 超时 + 确定性约束
 │   ├── voxelbuilder.mjs   # L1 建筑原语（33 个公开成员）
 │   ├── ir.mjs             # VoxelGrid —— 唯一跨层接口
@@ -424,7 +448,8 @@ LLM 对 JavaScript 的训练分布最熟，写出来的脚本能直接跑；换�
 **默认正交投影。** 透视会压缩远处的开间，让 3 格和 4 格看起来差不多。
 比例审查必须是正交，空间感审查才切透视。
 
-**产出即终点。** 不做施工、不连服务器、不动机器人。
+**产出即终点。** 不做施工、不连服务器、不动机器人。`emit` 只把成品翻译成命令或方块清单，
+执行（`/fill` 还是逐块放）是调用方的事，本项目不碰。
 `.schem` 交给玩家，导入与建造是玩家自己的事。
 
 ---

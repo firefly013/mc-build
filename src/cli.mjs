@@ -28,6 +28,7 @@ const USAGE = `mc-build —— LLM 写的脚本 → 标准建筑文件（.schem�
   mc-build preview <in.schem>   -o <out.png>   [--view NAME | --azimuth D --elevation D | --eye x,y,z --target x,y,z] [--crop x0,y0,z0,x1,y1,z1] [--orbit N] [--persp [--fov D]] [--shift-x D --shift-y D] [--ruler [STEP]] [--ascii] [--zoom N] [--json]
   mc-build check   <in.schem>   [--json]
   mc-build assets  <dir>        [--json]
+  mc-build emit    <in.schem>   [--origin x,y,z] [--clear-air] [--max-fill N] [--json] [-o FILE]
 
 说明：
   build   把 **JavaScript** 脚本编译成 .schem (Sponge v3)。
@@ -59,6 +60,12 @@ const USAGE = `mc-build —— LLM 写的脚本 → 标准建筑文件（.schem�
   check   校验 palette 合法性并报统计与异常簇（不逐格罗列）。
   assets  扫描目录下的 .js 构件库与 .schem 成品，输出资产清单
           （构件名称/尺寸/格数/锚点，成品的尺寸/palette；构件库列出依赖）。
+  emit    把 .schem 变成**施工计划**：命令序列 + 方块清单。
+          命令执行器用 /fill + /setblock（需要 op）；手工执行器逐块放置。
+          --origin x,y,z   局部 (0,0,0) 放在世界的哪个坐标（默认用文件里的 origin）
+          --clear-air      空气也写（清场）；默认只写非空气方块
+          --max-fill N     单条 /fill 的方块上限（默认 32768，原版硬限制）
+          命令超过 256 字符时退出码为 1，并在 tooLong 里列出，不静默截断。
 
   本工具**不做施工**：产出 .schem 即终点，导入游戏交给玩家
   （Baritone / Schematica / Litematica / WorldEdit 均可加载 Sponge v3）。
@@ -124,6 +131,12 @@ function parseArgs(argv) {
       out.flags.highlight = true;
     } else if (a === '--json') {
       out.flags.json = true;
+    } else if (a === '--origin') {
+      out.flags.origin = rest[++i];
+    } else if (a === '--clear-air') {
+      out.flags.clearAir = true;
+    } else if (a === '--max-fill') {
+      out.flags.maxFill = Number(rest[++i]);
     } else if (a === '--crop') {
       out.flags.crop = rest[++i];
     } else if (a === '--timeout') {
@@ -751,6 +764,57 @@ async function cmdAssets(args) {
   }
 }
 
+async function cmdEmit(args) {
+  const src = args.positional[0];
+  if (!src) die('emit 需要 <in.schem>');
+
+  const { readSchem } = await import('./schem.mjs');
+  const { MAX_COMMAND_CHARS, planPlacement } = await import('./emit.mjs');
+
+  let grid;
+  try {
+    grid = readSchem(readFileSync(src), {});
+  } catch (e) {
+    process.stderr.write(`mc-build: 读 .schem 失败：${e.message}\n`);
+    process.exit(1);
+  }
+
+  let origin = grid.origin;
+  if (args.flags.origin != null) {
+    const parts = String(args.flags.origin).split(',').map(Number);
+    if (parts.length !== 3 || !parts.every(Number.isFinite)) die(`--origin 要 x,y,z（收到 ${args.flags.origin}）`);
+    origin = { x: parts[0], y: parts[1], z: parts[2] };
+  }
+  const maxFill = args.flags.maxFill;
+  if (maxFill != null && (!Number.isInteger(maxFill) || maxFill <= 0)) die('--max-fill 要是正整数');
+
+  const plan = planPlacement(grid, {
+    origin,
+    clearAir: args.flags.clearAir === true,
+    ...(maxFill == null ? {} : { maxFill }),
+  });
+
+  if (args.flags.out != null) writeOut(args.flags.out, JSON.stringify(plan, null, 2) + '\n');
+  if (args.flags.json) {
+    process.stdout.write(JSON.stringify(plan, null, 2) + '\n');
+  } else {
+    const s = plan.stats;
+    process.stdout.write(
+      `${plan.ok ? 'OK' : 'FAIL'} emit ${src} → 原点 ${plan.origin.x},${plan.origin.y},${plan.origin.z}\n` +
+        `  ${plan.size.x}x${plan.size.y}x${plan.size.z} · ${s.nonAir}/${s.cells} 格 · ${s.states} 种状态 · ` +
+        `${s.fills} fill + ${s.setblocks} setblock = ${s.commands} 条命令` +
+        (s.entities > 0 ? `（含方块实体 ${s.entities}）` : '') +
+        '\n' +
+        `  最长命令 ${s.maxCommandLength} 字符` +
+        (s.tooLong > 0 ? ` · ✖ ${s.tooLong} 条超过 ${MAX_COMMAND_CHARS}` : '') +
+        '\n',
+    );
+    for (const command of plan.commands.slice(0, 10)) process.stdout.write(`  ${command}\n`);
+    if (plan.commands.length > 10) process.stdout.write(`  …… 还有 ${plan.commands.length - 10} 条\n`);
+  }
+  process.exit(plan.ok ? 0 : 1);
+}
+
 const args = parseArgs(process.argv.slice(2));
 switch (args.verb) {
   case 'build':
@@ -764,6 +828,9 @@ switch (args.verb) {
     break;
   case 'assets':
     await cmdAssets(args);
+    break;
+  case 'emit':
+    await cmdEmit(args);
     break;
   case undefined:
   case '-h':
