@@ -148,6 +148,8 @@ export const TUTORIAL_CHAPTERS = [
   builder.get(x, y, z)
   builder.heightAt(x, z)
   builder.bounds()
+  builder.parseType(typeStr)    底层解析：返回 type / properties / mode；通常不必直接调用
+  builder.markLegalOverhang(x,y,z)  标记合法悬垂，SELFCHECK 不再把它当异常
 
 建筑构件：
   builder.setDoor(x, y, z, doorType)
@@ -219,6 +221,16 @@ importMesh：
   builder.scatter3D(x1,y1,z1,x2,y2,z2,density,types,options?)
   builder.randomAt(x,y,z,seed?)
   builder.pickAt(x,y,z,items,seed?)
+
+常用细节：
+  - setDoor 使用优先级 100，自动清出门前后两格，并显式写上下半门；facing 默认 south。
+  - drawRoofBounds 当前只实现 style=straight；其它样式会明确报错。多边形屋顶用 drawPolyRoof。
+  - drawPolyRoof 支持 cone / dome / curve / steep。
+  - 几何方法可用 noise: { amount, scale, seed } 做确定性有机扰动。
+  - drawHanging 常用 count / length / spread / sway。
+  - setSign 接受 1~4 行；options.block 默认 oak_sign，options.waxed 控制涂蜡。
+  - setNbt 支持普通 JS 值，也支持 __byte / __short / __long / __float / __double / __byteArray / __intArray 类型包装。
+  - clear(区域) 用高优先级空气覆盖；clear() 清空全部内部状态。
 
 禁用：
   Math.random、Date.now、new Date、performance.now、crypto 随机源。
@@ -457,6 +469,7 @@ importMesh：
   builder.defineComponent('window', (b) => {
     b.fill(0, 0, 0, 2, 2, 1, 'glass_pane');
   }, { size: { x: 2, y: 2, z: 1 }, anchor: 'bottom' });
+  构件回调必须使用参数 b（局部坐标 builder），不要使用全局 builder；全局 builder 会绕过构件的坐标与嵌套保护。
 
 摆放：
   builder.placeComponent('window', 4, 1, 2, {}, { rotateY: 90 });
