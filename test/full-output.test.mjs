@@ -58,6 +58,10 @@ try {
   assert.match(buildOut, /g30/);
   assert.doesNotMatch(buildOut, /另有 \d+ 组/);
 
+  const previewJson = JSON.parse(run(['preview', schem, '--ascii', '--json']));
+  assert.equal(previewJson.ascii, true);
+  assert.ok(previewJson.asciiText.includes('# isometric silhouette'));
+
   const emitOut = run(['emit', schem, '--json']);
   const plan = JSON.parse(emitOut);
   assert.equal(plan.commands.length, 31);

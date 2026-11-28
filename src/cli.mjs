@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * mc-build CLI —— 见 README.md。
+ * mc-build CLI —— 完整教程见 `mc-build tutorial`。
  *
  * owner: Lead。
  *
@@ -20,6 +20,7 @@
 
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve, basename } from 'node:path';
+import { TUTORIAL_HELP, listTutorialChapters, renderCommandHelp, renderTutorial } from './tutorial.mjs';
 
 const USAGE = `mc-build —— LLM 写的脚本 → 标准建筑文件（.schem）
 
@@ -29,14 +30,16 @@ const USAGE = `mc-build —— LLM 写的脚本 → 标准建筑文件（.schem�
   mc-build check   <in.schem>   [--json]
   mc-build assets  <dir>        [--json]
   mc-build emit    <in.schem>   [--origin x,y,z] [--clear-air] [--max-fill N] [--json] [-o FILE]
+  mc-build tutorial [章节 id] [--list]
+  mc-build help    [命令]
 
 说明：
   build   把 **JavaScript** 脚本编译成 .schem (Sponge v3)。
-          脚本由 node:vm 执行，全局只有 \`builder\`（API 见 README.md「Builder API 速查」）和 \`use()\`（跨文件导入）。
+          脚本由 node:vm 执行，全局只有 \`builder\` 和 \`use()\`；完整 API 用 \`mc-build tutorial builder-api\` 查询。
           禁止 Math.random()——要随机请用 builder.randomAt(x,y,z)，否则同脚本重跑结果不同。
           --format schem2 写 Sponge **v2** .schem（Baritone 的 #build 能读；v3 它不认）。
                           v2 与 v3 方块数据完全一致，只是 NBT 外层不同；WorldEdit 两种都读。
-          --views 覆盖自检出图视角（默认 6 视角；>30 万格的场景自动降为 top,south,east）。
+          --views 覆盖自检出图视角（默认 6 视角；所有场景完整出图）。
           --timeout MS 脚本执行时限（默认 5000；百万格级自建场景按需放宽，超时仍是硬错误）。
           --group-report 额外输出**分组统计**（每组格数/palette/悬空/不连通）与贴图审计。
   preview 出等距 PNG。**可以自选任意角度**：
@@ -618,9 +621,8 @@ async function cmdPreview(args) {
     if (!args.flags.json) process.stdout.write(`OK preview → ${resolve(out)} (${png.length} 字节)\n`);
   }
 
-  if (args.flags.ascii) {
-    process.stdout.write(renderAscii(grid, cameraArg(args)) + '\n');
-  }
+  const asciiText = args.flags.ascii ? renderAscii(grid, cameraArg(args)) : null;
+  if (asciiText != null && !args.flags.json) process.stdout.write(`${asciiText}\n`);
   if (!out && !args.flags.ascii) {
     die(`preview 需要 -o <out.png> 或 --ascii。可用预设视角：${VIEW_NAMES.join(' / ')}`);
   }
@@ -628,7 +630,7 @@ async function cmdPreview(args) {
   if (args.flags.json) {
     process.stdout.write(
       JSON.stringify(
-        { ok: true, out: out ? resolve(out) : null, ascii: !!args.flags.ascii, orbit: args.flags.orbit ?? null, shots },
+        { ok: true, out: out ? resolve(out) : null, ascii: !!args.flags.ascii, asciiText, orbit: args.flags.orbit ?? null, shots },
         null,
         2
       ) + '\n'
@@ -800,7 +802,56 @@ async function cmdEmit(args) {
   process.exit(plan.ok ? 0 : 1);
 }
 
-const args = parseArgs(process.argv.slice(2));
+const rawArgv = process.argv.slice(2);
+const rawVerb = rawArgv[0];
+const rawRest = rawArgv.slice(1);
+const commandNames = new Set(['build', 'preview', 'check', 'assets', 'emit']);
+
+if (rawVerb === 'tutorial') {
+  if (rawRest.includes('--help') || rawRest.includes('-h')) {
+    process.stdout.write(`${TUTORIAL_HELP}\n`);
+    process.exit(0);
+  }
+  const list = rawRest.includes('--list');
+  const unknownFlag = rawRest.find((arg) => arg.startsWith('-') && arg !== '--list');
+  const positional = rawRest.filter((arg) => !arg.startsWith('-'));
+  if (unknownFlag != null || (list && positional.length > 0) || (!list && positional.length > 1)) {
+    process.stderr.write('mc-build: tutorial 用法：mc-build tutorial [章节 id] [--list]\n');
+    process.exit(2);
+  }
+  try {
+    process.stdout.write(`${list ? listTutorialChapters() : renderTutorial(positional[0])}\n`);
+    process.exit(0);
+  } catch (error) {
+    process.stderr.write(`mc-build: ${error instanceof Error ? error.message : String(error)}\n`);
+    process.exit(2);
+  }
+}
+
+if (rawVerb === 'help') {
+  if (rawRest.length === 0) {
+    process.stdout.write(USAGE);
+    process.exit(0);
+  }
+  if (rawRest.length !== 1) {
+    process.stderr.write('mc-build: help 用法：mc-build help [build|preview|check|assets|emit]\n');
+    process.exit(2);
+  }
+  try {
+    process.stdout.write(`${renderCommandHelp(rawRest[0])}\n`);
+    process.exit(0);
+  } catch (error) {
+    process.stderr.write(`mc-build: ${error instanceof Error ? error.message : String(error)}\n`);
+    process.exit(2);
+  }
+}
+
+if (commandNames.has(rawVerb) && rawRest.some((arg) => arg === '--help' || arg === '-h')) {
+  process.stdout.write(`${renderCommandHelp(rawVerb)}\n`);
+  process.exit(0);
+}
+
+const args = parseArgs(rawArgv);
 switch (args.verb) {
   case 'build':
     await cmdBuild(args);

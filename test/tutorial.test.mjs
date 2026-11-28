@@ -1,0 +1,57 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const cli = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli.mjs');
+const run = (args) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
+
+const list = run(['tutorial', '--list']);
+assert.equal(list.status, 0, list.stderr);
+for (const id of ['overview', 'quickstart', 'coordinates', 'builder-api', 'build', 'preview', 'check', 'assets', 'emit', 'selfcheck', 'reuse', 'errors']) {
+  assert.match(list.stdout, new RegExp(`\\b${id}\\b`));
+}
+
+const full = run(['tutorial']);
+assert.equal(full.status, 0, full.stderr);
+for (const text of [
+  'mc-build build', 'mc-build preview', 'mc-build check', 'mc-build assets', 'mc-build emit',
+  '--data-version', '--ground-seed', '--no-hanging-support', '--no-selfcheck', '--shots',
+  '--shift-x', '--highlight-unconnected', '--max-fill', '--clear-air',
+  'builder.fill', 'builder.pasteSchem', 'builder.defineComponent', 'builder.randomAt',
+  'Math.random', '退出码', 'SELFCHECK',
+]) assert.ok(full.stdout.includes(text), `完整教程缺少 ${text}`);
+
+const build = run(['tutorial', 'build']);
+assert.equal(build.status, 0, build.stderr);
+assert.match(build.stdout, /--views/);
+assert.match(build.stdout, /--timeout/);
+assert.match(build.stdout, /--ground-seed/);
+assert.ok(!build.stdout.includes('mc-build preview'), '单章不应混入其它命令章节');
+
+const missing = run(['tutorial', 'not-a-chapter']);
+assert.equal(missing.status, 2);
+assert.match(missing.stderr, /未知教程章节/);
+
+const tutorialHelp = run(['tutorial', '--help']);
+assert.equal(tutorialHelp.status, 0, tutorialHelp.stderr);
+assert.match(tutorialHelp.stdout, /--list/);
+assert.equal(run(['help', 'tutorial']).stdout, tutorialHelp.stdout);
+
+const buildHelp = run(['build', '--help']);
+assert.equal(buildHelp.status, 0, buildHelp.stderr);
+for (const flag of ['--mc', '--data-version', '--format', '--views', '--group-report', '--timeout', '--infer-states', '--ground-seed', '--no-hanging-support', '--no-selfcheck', '--shots', '--json']) {
+  assert.ok(buildHelp.stdout.includes(flag), `build --help 缺少 ${flag}`);
+}
+
+const alias = run(['help', 'preview']);
+const direct = run(['preview', '-h']);
+assert.equal(alias.status, 0, alias.stderr);
+assert.equal(direct.status, 0, direct.stderr);
+assert.equal(alias.stdout, direct.stdout);
+for (const flag of ['--view', '--azimuth', '--elevation', '--eye', '--target', '--crop', '--orbit', '--persp', '--fov', '--shift-x', '--shift-y', '--ruler', '--highlight-group', '--highlight-unconnected', '--ascii', '--zoom', '--json']) {
+  assert.ok(alias.stdout.includes(flag), `preview 帮助缺少 ${flag}`);
+}
+
+console.log('OK tutorial');

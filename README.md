@@ -13,7 +13,7 @@
 
 <img src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat" alt="License" />
 <img src="https://img.shields.io/badge/node-%E2%89%A522.13-brightgreen?style=flat&logo=nodedotjs" alt="Node" />
-<img src="https://img.shields.io/badge/tests-11%2F11%20passing-success?style=flat" alt="Tests" />
+<img src="https://img.shields.io/badge/tests-14%2F14%20passing-success?style=flat" alt="Tests" />
 <img src="https://img.shields.io/badge/Minecraft-1.20.6-62B47A?style=flat" alt="Minecraft" />
 <img src="https://img.shields.io/badge/format-Sponge%20v3-orange?style=flat" alt="Format" />
 
@@ -34,6 +34,7 @@
 - [分层契约](#分层契约)
 - [快速开始](#快速开始)
 - [CLI 参考](#cli-参考)
+- [命令行内置教程](#命令行内置教程)
 - [Builder API 速查](#builder-api-速查)
 - [自检产物](#自检产物)
 - [项目结构](#项目结构)
@@ -226,6 +227,17 @@ SELFCHECK OK  19x13x19 · origin -2,0,-2
 
 脚本 console、诊断、校验错误、自检异常簇、分组报告和施工计划都完整输出，不设条数或字符上限。ASCII 按自然尺寸生成；协议与资源超限明确失败，不截断后继续。
 
+完整官方级教程已经内置到命令行，不依赖外部文档：
+
+```bash
+mc-build tutorial --list        # 列出章节
+mc-build tutorial builder-api   # 查 Builder API
+mc-build tutorial preview       # 查完整 preview 教程
+mc-build tutorial               # 输出完整教程
+mc-build build --help           # 命令帮助
+mc-build help emit              # help 别名
+```
+
 ```
 mc-build build   <script.js>  -o <out.schem> [--mc VERSION] [--format schem|schem2]
                               [--views top,south,east] [--group-report] [--timeout MS] [--json]
@@ -289,6 +301,18 @@ mc-build emit    <in.schem>   [--origin x,y,z] [--clear-air] [--max-fill N] [--j
 
 ---
 
+## 命令行内置教程
+
+CLI 内置教程覆盖快速开始、坐标与区间、完整 Builder API、五个命令的全部参数、SELFCHECK、相机、资产复用、施工计划和排错。内容集中在 `src/tutorial.mjs`，命令帮助与教程共用同一真源。
+
+```bash
+mc-build tutorial --list
+mc-build tutorial build
+mc-build tutorial errors
+```
+
+---
+
 ## Builder API 速查
 
 脚本运行在 `node:vm` 新上下文里，全局只有 `builder` 与 `use()`。
@@ -299,7 +323,7 @@ mc-build emit    <in.schem>   [--origin x,y,z] [--clear-air] [--max-fill N] [--j
 |---|---|
 | `fill(x1, y1, z1, x2, y2, z2, type)` | 实心长方体；**终点不包含**（同 `slice`），某轴起点===终点时按单层 |
 | `set(x, y, z, typeStr, opts?)` | 单格写入 |
-| `get(x, y, z)` | 读单格（越界返回空气） |
+| `get(x, y, z)` | 读单格；没有方块或越界返回 null |
 | `walls(x1, y1, z1, x2, y2, z2, type)` | 四面墙（无顶无底） |
 | `line(x1, y1, z1, x2, y2, z2, type)` | 三维直线 |
 | `terrain(x1, z1, x2, z2, topY, opts?)` | 地形起伏 |
