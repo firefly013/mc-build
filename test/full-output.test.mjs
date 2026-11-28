@@ -58,6 +58,7 @@ try {
   assert.match(buildOut, /g30/);
   assert.doesNotMatch(buildOut, /另有 \d+ 组/);
 
+  run(['preview', schem, '-o', join(root, 'persp.png'), '--persp']);
   const previewJson = JSON.parse(run(['preview', schem, '--ascii', '--json']));
   assert.equal(previewJson.ascii, true);
   assert.ok(previewJson.asciiText.includes('# isometric silhouette'));

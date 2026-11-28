@@ -603,7 +603,7 @@ async function cmdPreview(args) {
     const base = out.replace(/\.png$/i, '');
     for (let i = 0; i < n; i++) {
       const azimuth = Math.round(((360 / n) * i) * 100) / 100;
-      const png = renderPng(grid, { zoom: args.flags.zoom, highlight, persp: args.flags.persp, fov: args.flags.fov, shiftX: args.flags.shiftX, shiftY: args.flags.shiftY, eye, target, crop, view: { azimuth, elevation } });
+      const png = renderPng(grid, { zoom: args.flags.zoom, highlight, persp: args.flags.persp, ...(args.flags.fov == null ? {} : { fov: args.flags.fov }), shiftX: args.flags.shiftX, shiftY: args.flags.shiftY, eye, target, crop, view: { azimuth, elevation } });
       const p = `${base}.orbit${String(i).padStart(2, '0')}.png`;
       writeOut(p, png);
       shots.push({ azimuth, elevation, path: resolve(p), bytes: png.length });
@@ -615,7 +615,7 @@ async function cmdPreview(args) {
       process.stdout.write(`OK preview · 转盘 ${n} 帧（仰角 ${elevation}°）\n`);
     }
   } else if (out) {
-    const png = renderPng(grid, { zoom: args.flags.zoom, highlight, persp: args.flags.persp, fov: args.flags.fov, shiftX: args.flags.shiftX, shiftY: args.flags.shiftY, ruler: args.flags.ruler, crop, eye, target, ...cameraArg(args) });
+    const png = renderPng(grid, { zoom: args.flags.zoom, highlight, persp: args.flags.persp, ...(args.flags.fov == null ? {} : { fov: args.flags.fov }), shiftX: args.flags.shiftX, shiftY: args.flags.shiftY, ruler: args.flags.ruler, crop, eye, target, ...cameraArg(args) });
     writeOut(out, png);
     shots.push({ path: resolve(out), bytes: png.length });
     if (!args.flags.json) process.stdout.write(`OK preview → ${resolve(out)} (${png.length} 字节)\n`);
