@@ -574,11 +574,25 @@ test('文档里出现的每个 builder.<方法>( 都真实存在（曾出现过�
   assert.ok(!mentioned.has('drawRoof'), '同类实现那个不存在的 drawRoof 不能出现在我们文档里');
 });
 
-test('诊断有上限（契约 §1.10）', () => {
+test('诊断完整保留，不设条数上限', () => {
   const b = new VoxelBuilder();
-  for (let i = 0; i < 200; i++) b.set(i + 0.5, 0, 0, 'stone'); // 触发浮点坐标警告
-  assert.ok(b.diagnostics.length <= b._diagLimit + 1, `诊断条数应有上限，实际 ${b.diagnostics.length}`);
-  assert.ok(b._diagCounts.warn >= 200, '全量计数仍要准');
+  for (let i = 0; i < 200; i++) b.set(i + 0.5, 0, 0, 'stone');
+  assert.equal(b.diagnostics.length, 200);
+  assert.equal(b._diagCounts.warn, 200);
+});
+
+test('pasteSchem：失败样本超过 20 个时全部保留', () => {
+  const source = new VoxelBuilder();
+  source.fill(0, 0, 0, 5, 1, 5, 'stone');
+  const { grid } = voxelsToGrid(source.voxels);
+  const target = new VoxelBuilder();
+  target._schemLoader = () => grid;
+  target.beginGroup('keep', { priority: 95 });
+  target.fill(0, 0, 0, 5, 1, 5, 'diamond_block');
+  target.endGroup();
+  assert.equal(target.pasteSchem('./x.schem', 0, 0, 0, { strict: false }), 0);
+  assert.equal(target._pasteAudit.blocked, 25);
+  assert.equal(target._pasteAudit.blockedSamples.length, 25);
 });
 
 /* ================== C. jsrun 验收 ================== */
@@ -733,7 +747,7 @@ builder.set(0, 0, 0, 'stone');
   notes.push(`console 验收: ${JSON.stringify(g.stats.console.slice(0, 4))} … 共 ${g.stats.console.length} 行`);
 });
 
-test('console.* 的边界：循环引用不炸、超长截断、有上限且计数', () => {
+test('console.* 的边界：循环引用不炸、超长与多条输出完整保留', () => {
   const g = runJsScript(
     `
 const a = { name: 'x' }; a.self = a;
@@ -745,12 +759,11 @@ builder.set(0, 0, 0, 'stone');
 `,
     { source: 'edge.js' },
   );
-  assert.equal(g.stats.console.length, 20, '上限 20 条');
-  assert.equal(g.stats.consoleDropped, 13, '被丢掉的条数要计数（3 + 30 - 20）');
+  assert.equal(g.stats.console.length, 33);
   assert.ok(g.stats.console[0].startsWith('{"name":"x"') || g.stats.console[0].includes('不可序列化'), `循环引用要降级为可读文本: ${g.stats.console[0]}`);
-  assert.ok(g.stats.console[1].includes('已截断'), '超长输出要截断并说明');
+  assert.equal(g.stats.console[1], '长'.repeat(3000));
   assert.equal(g.stats.console[2], '[Function: anonymous]');
-  // table / dir / group 不该把脚本炸掉
+  assert.equal(g.stats.console.at(-1), '第29行');
   const g2 = runJsScript("console.table([{a:1}]);\nconsole.dir({b:2});\nconsole.group('g');\nconsole.groupEnd();\nbuilder.set(0,0,0,'stone');", { source: 'misc.js' });
   assert.equal(g2.stats.console.length, 3);
   assert.ok(g2.stats.console[0].includes('{"a":1}'));
@@ -862,7 +875,7 @@ test('grid.stats 里的诊断能浮出来（浮点坐标、未定义构件）', 
   assert.equal(g.stats.diagnosticsCounts.warn >= 2, true);
   assert.ok(g.stats.diagnostics.some((d) => d.message.includes('Floating point')));
   assert.ok(g.stats.diagnostics.some((d) => d.message.includes('not defined')));
-  assert.ok(g.stats.diagnostics.length <= 21, '诊断有上限');
+  assert.ok(g.stats.diagnostics.length >= 2, '诊断完整保留');
 });
 
 test('JsRunError 的形状（cli 直接打印 message）', () => {

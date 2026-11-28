@@ -18,7 +18,7 @@
  *   - ASCII 侧影 + ASCII 平面图（给看不了图的调用方兜底）
  *   - 每张图标题栏烧进尺寸 / 格数 / 悬空数
  *
- * 回执纪律（契约铁律 10）：只给统计 + 异常簇 + 图路径，**绝不逐格罗列**。
+ * 回执完整给出统计、全部异常簇与图路径；不设条数或行数上限。
  *
  * 悬空检测的三种口径（别混）：
  *   unsupported  该格下方直接是空气。屋檐/挑檐/悬挑**必然**命中，所以只是信息，
@@ -43,8 +43,6 @@ import { validateGrid } from './validate.mjs';
 // 实测反馈第 1 条：老默认 main/north/east/top 里，正立面一次都没被正对着渲过。
 // 四个正交立面近乎免费（每格只画一次），所以默认给全：3/4 等距 + 四面立面 + 平面。
 const DEFAULT_VIEWS = ['main', 'south', 'east', 'north', 'west', 'top'];
-const MAX_CLUSTERS = 6;          // 每类异常最多报这么多簇（再多就折叠）
-const MAX_MATERIALS = 8;
 
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 const isStairs = (state) => /_stairs(\[|$)/.test(state);
@@ -241,14 +239,14 @@ export function findFloating(grid, opts = {}) {
   }
 
   const ret = {
-    unsupported: { count: unsupported.length, clusters: clusterize(unsupported, grid.origin).slice(0, MAX_CLUSTERS) },
-    chainFromBelow: { count: chainBad.length, clusters: clusterize(chainBad, grid.origin).slice(0, MAX_CLUSTERS) },
-    diagonalBridged: { count: bridged.length, clusters: clusterize(bridged, grid.origin).slice(0, MAX_CLUSTERS) },
-    thinLinks: { count: thin.length, clusters: clusterize(thin, grid.origin).slice(0, MAX_CLUSTERS) },
-    stairs: { count: stairs.length, clusters: clusterize(stairs, grid.origin).slice(0, MAX_CLUSTERS) },
-    stairsRim: { count: stairsRim.length, clusters: clusterize(stairsRim, grid.origin).slice(0, MAX_CLUSTERS) },
-    stairsInterior: { count: stairsInterior.length, clusters: clusterize(stairsInterior, grid.origin).slice(0, MAX_CLUSTERS) },
-    detached: { count: detached.length, clusters: clusterize(detached, grid.origin).slice(0, MAX_CLUSTERS) },
+    unsupported: { count: unsupported.length, clusters: clusterize(unsupported, grid.origin) },
+    chainFromBelow: { count: chainBad.length, clusters: clusterize(chainBad, grid.origin) },
+    diagonalBridged: { count: bridged.length, clusters: clusterize(bridged, grid.origin) },
+    thinLinks: { count: thin.length, clusters: clusterize(thin, grid.origin) },
+    stairs: { count: stairs.length, clusters: clusterize(stairs, grid.origin) },
+    stairsRim: { count: stairsRim.length, clusters: clusterize(stairsRim, grid.origin) },
+    stairsInterior: { count: stairsInterior.length, clusters: clusterize(stairsInterior, grid.origin) },
+    detached: { count: detached.length, clusters: clusterize(detached, grid.origin) },
     legalUnsupported: { count: legalUnsupported.length },
     grounded,
   };
@@ -318,7 +316,7 @@ function illegalClusters(grid, illegalStates) {
   const out = [];
   for (const [pi, cells] of hits) {
     const cls = clusterize(cells, grid.origin);
-    out.push({ state: wanted.get(pi), count: cells.length, clusters: cls.slice(0, MAX_CLUSTERS) });
+    out.push({ state: wanted.get(pi), count: cells.length, clusters: cls });
   }
   return out.sort((a, b) => b.count - a.count);
 }
@@ -383,9 +381,8 @@ export function selfcheck(grid, opts = {}) {
       errors.push({
         code: 'illegal-states',
         message: `${v.errors.length} 个非法方块状态（目标版本 ${v.version ?? dataVersion}）`,
-        states: v.errors.slice(0, 10),
-        total: v.errors.length,
-        truncated: v.errors.length > 10 || !!v.truncated,
+        states: v.errors,
+        total: v.badStates ?? v.errors.length,
       });
     }
   }
@@ -476,21 +473,13 @@ export function selfcheck(grid, opts = {}) {
   }
 
   /* ---- 6. ASCII 兜底（正视角 + 平面图） ---- */
-  // 大场景（>30 万格）ASCII 只是噪声，跳过并出声（--force-ascii 走 opts.forceAscii 强制）。
-  const asciiSkipped = nonAir > (opts.asciiMaxBlocks ?? 300000) && opts.forceAscii !== true;
-  const ascii = asciiSkipped ? '' : renderAscii(grid, { view: 'main', highlight: opts.highlight, asciiWidth: opts.asciiWidth ?? 78, asciiHeight: opts.asciiHeight ?? 44 });
-  const asciiPlan = asciiSkipped ? '' : renderAscii(grid, { view: 'top', highlight: opts.highlight });
+  const ascii = renderAscii(grid, { view: 'main', highlight: opts.highlight });
+  const asciiPlan = renderAscii(grid, { view: 'top', highlight: opts.highlight });
   const asciiPath = join(outDir, `${base}.ascii.txt`);
   const planPath = join(outDir, `${base}.ascii-plan.txt`);
-  if (!asciiSkipped && opts.writeFiles !== false) {
+  if (opts.writeFiles !== false) {
     writeFileSync(asciiPath, ascii + '\n');
     writeFileSync(planPath, asciiPlan + '\n');
-  }
-  if (asciiSkipped) {
-    notes.push({
-      code: 'ascii-skipped',
-      message: `${nonAir} 格（>30 万），跳过 ASCII 输出（对超大场景只是噪声；opts.forceAscii 可强制）`,
-    });
   }
 
   return {
@@ -523,16 +512,16 @@ function clusterLines(cls, indent = '      ') {
 }
 
 /**
- * 人类/agent 可读的回执。**只给统计 + 异常簇 + 图路径**，绝不逐格罗列（契约铁律 10）。
+ * 人类/agent 可读的回执：完整给出统计、异常簇与图路径。
  */
-export function formatReceipt(r, { maxClusterLines = 4 } = {}) {
+export function formatReceipt(r) {
   const L = [];
   const s = r.stats;
   L.push(`SELFCHECK ${r.ok ? 'OK' : 'FAIL'}  ${s.size.x}x${s.size.y}x${s.size.z} · origin ${s.origin.x},${s.origin.y},${s.origin.z}`);
   // 坐标口径写死一句，省得调用方再去猜（origin 是世界坐标，簇也一律世界坐标）
   L.push(`  坐标口径：以下异常位置均为**世界坐标**（= 局部 + origin ${s.origin.x},${s.origin.y},${s.origin.z}）`);
   L.push(`  方块 ${s.nonAir} 格 · palette ${s.paletteSize} 项 · 材料 ${s.materials.length} 种` +
-    (s.materials.length ? `（${s.materials.slice(0, 5).map((m) => `${m.name} ${m.count}`).join(' · ')}${s.materials.length > 5 ? ' …' : ''}）` : ''));
+    (s.materials.length ? `（${s.materials.map((m) => `${m.name} ${m.count}`).join(' · ')}）` : ''));
   L.push(`  合法性：${r.validation.skipped ? '未校验（缺目标版本）' : r.validation.ok ? 'palette 全部通过校验' : `非法状态 ${r.errors.find((e) => e.code === 'illegal-states')?.total ?? '?'} 条`}` +
     `（目标版本 ${r.validation.version ?? r.validation.dataVersion ?? '未知'}）`);
   const f = r.floating;
@@ -544,34 +533,30 @@ export function formatReceipt(r, { maxClusterLines = 4 } = {}) {
   L.push(`  楼梯：${f.stairs.count} 格下方无支撑（外沿 ${f.stairsRim.count} · 内部 ${f.stairsInterior.count}；判据=同级四邻有无空格）`);
   for (const e of r.errors) {
     L.push(`  ✖ [${e.code}] ${e.message}`);
-    if (e.states) for (const st of e.states.slice(0, 4)) L.push(`      ${st.state}: ${st.reason}`);
-    for (const ln of clusterLines(e.clusters ?? [], '      ').slice(0, maxClusterLines)) L.push(ln);
+    if (e.states) for (const st of e.states) L.push(`      ${st.state}: ${st.reason}`);
+    for (const ln of clusterLines(e.clusters ?? [], '      ')) L.push(ln);
   }
   for (const w of r.warnings) {
     L.push(`  ⚠ [${w.code}] ${w.message}`);
-    for (const ln of clusterLines(w.clusters ?? [], '      ').slice(0, maxClusterLines)) L.push(ln);
+    for (const ln of clusterLines(w.clusters ?? [], '      ')) L.push(ln);
   }
   // 提示级：是信息，不是"你做错了"。跟 ⚠ 分开——老喊狼来了，子代理会学会忽略自检。
   for (const nt of r.notes ?? []) {
     L.push(`  · [${nt.code}] ${nt.message}`);
-    for (const ln of clusterLines(nt.clusters ?? [], '      ').slice(0, 2)) L.push(ln);
+    for (const ln of clusterLines(nt.clusters ?? [], '      ')) L.push(ln);
   }
   if (r.illegal?.length) {
-    for (const it of r.illegal.slice(0, 3)) {
+    for (const it of r.illegal) {
       L.push(`  非法状态 ${it.state}：${it.count} 格`);
-      for (const ln of clusterLines(it.clusters, '      ').slice(0, maxClusterLines)) L.push(ln);
+      for (const ln of clusterLines(it.clusters, '      ')) L.push(ln);
     }
   }
   L.push(`  出图（${r.images.length} 视角，均确定性）：`);
   for (const im of r.images) {
-    L.push(`      ${im.view.padEnd(6)} ${im.path}  ${(im.bytes / 1024).toFixed(0)}KB  sha ${im.sha256.slice(0, 12)}  覆盖 ${(im.coverage * 100).toFixed(1)}%`);
+    L.push(`      ${im.view.padEnd(6)} ${im.path}  ${(im.bytes / 1024).toFixed(0)}KB  sha ${im.sha256}  覆盖 ${(im.coverage * 100).toFixed(1)}%`);
   }
-  if (r.ascii && r.ascii.length) {
-    L.push(`  ASCII：${r.asciiPath}`);
-    L.push(`  平面图：${r.planPath}`);
-  } else {
-    L.push('  ASCII：已跳过（超大场景，见上方提示）');
-  }
+  L.push(`  ASCII：${r.asciiPath}`);
+  L.push(`  平面图：${r.planPath}`);
   return L.join('\n');
 }
 

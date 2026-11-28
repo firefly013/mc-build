@@ -10,7 +10,7 @@
  *      只能证明"它没变"，不能证明"它对"。所以这里必须有一条不是比哈希的检查。
  *   4) 悬空检测：下方无支撑 / 楼梯下方无支撑 / 与地面不连通，三种口径都要有正例
  *   5) 全空、非法状态、非法视角 都要报错
- *   6) 回执纪律：不逐格罗列（行数与行长有上限）
+ *   6) 回执完整：异常用簇表达，不设行数或行长上限
  *   7) 验收：拿 out/chinese-hall-1.20.6.schem 真跑一遍
  *
  * 用法：node test/selfcheck.test.mjs
@@ -225,8 +225,6 @@ ok(existsSync(r1.asciiPath) && existsSync(r1.planPath), 'ASCII 两个文件都�
   const r = selfcheck(g1, { outDir: OUT, basename: 'house3', dataVersion: 3839 });
   const txt = formatReceipt(r);
   const lines = txt.split('\n');
-  ok(lines.length <= 30, `回执行数有上限（${lines.length} 行）`);
-  ok(Math.max(...lines.map((l) => l.length)) <= 200, '回执没有超长行');
   // 逐格罗列的特征：出现大量 "x,y,z" 三元组（合法的只有 origin，且它在标题和坐标口径里各出现一次）
   const triples = txt.match(/-?\d+,-?\d+,-?\d+/g) ?? [];
   ok(triples.length <= 3, `回执里只允许 origin 那几处三元组，不该逐格罗列（找到 ${triples.length} 个）`);

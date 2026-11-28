@@ -702,7 +702,7 @@ export function writeSchem(grid, opts = {}) {
     const report = validateGrid(grid, { dataVersion });
     if (!report.ok) {
       throw new SchemValidationError(
-        `writeSchem: palette 校验失败（${report.errors.length} 条${report.truncated ? '，已截断' : ''}）`,
+        `writeSchem: palette 校验失败（${report.errors.length} 条）`,
         report.errors,
       );
     }
@@ -731,7 +731,7 @@ export function writeSchemV2(grid, opts = {}) {
     const report = validateGrid(grid, { dataVersion });
     if (!report.ok) {
       throw new SchemValidationError(
-        `writeSchemV2: palette 校验失败（${report.errors.length} 条${report.truncated ? '，已截断' : ''}）`,
+        `writeSchemV2: palette 校验失败（${report.errors.length} 条）`,
         report.errors,
       );
     }

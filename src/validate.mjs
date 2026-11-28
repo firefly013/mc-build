@@ -19,9 +19,6 @@ import minecraftData from 'minecraft-data';
 /** minecraft-data 的版本表（pc 平台，含 dataVersion ⇄ 版本串映射）。 */
 const PC_VERSIONS = minecraftData.versions.pc;
 
-/** errors 上限：契约铁律 10 —— 给 agent 看的东西必须有上限，绝不逐格罗列。 */
-export const MAX_ERRORS = 200;
-
 const MD_VERSION = (() => {
   try {
     return minecraftData.versions.pc?.[0]?.minecraftVersion ?? '?';
@@ -119,9 +116,8 @@ export function parseState(state) {
 
 // ─────────────────────────── 单状态校验 ───────────────────────────
 
-function listValues(values, limit = 12) {
-  const shown = values.slice(0, limit).join(', ');
-  return values.length > limit ? `${shown}, …（共 ${values.length} 个）` : shown;
+function listValues(values) {
+  return values.join(', ');
 }
 
 /**
@@ -177,14 +173,14 @@ export function validateState(state, { version, mcData }) {
  * 校验一组状态串。
  * @param {string[]} palette
  * @param {{dataVersion:number}} opts
- * @returns {{ok:boolean, errors:{state:string,reason:string}[], dataVersion:number|null, version:string|null, checked:number, truncated:boolean}}
+ * @returns {{ok:boolean, errors:{state:string,reason:string}[], dataVersion:number|null, version:string|null, checked:number}}
  */
 export function validatePalette(palette, opts = {}) {
   const dataVersion = opts.dataVersion ?? null;
   const version = Number.isInteger(dataVersion) ? versionStringOfDataVersion(dataVersion) : null;
   const errors = [];
   if (!Array.isArray(palette)) {
-    return { ok: false, errors: [{ state: '<palette>', reason: 'palette 不是数组' }], dataVersion, version, checked: 0, truncated: false };
+    return { ok: false, errors: [{ state: '<palette>', reason: 'palette 不是数组' }], dataVersion, version, checked: 0 };
   }
   if (version === null) {
     return {
@@ -197,25 +193,24 @@ export function validatePalette(palette, opts = {}) {
       dataVersion,
       version,
       checked: 0,
-      truncated: false,
     };
   }
 
   const mcData = minecraftData(version);
   const seen = new Set();
-  const badStateSet = new Set();   // 内部用：错误列表会被截断，但统计要准
+  const badStateSet = new Set();   // 非法状态集合，用于统计受影响格子
   let bad = 0;
   for (let i = 0; i < palette.length; i++) {
     const state = palette[i];
     if (typeof state !== 'string') {
       bad++;
-      if (errors.length < MAX_ERRORS) errors.push({ state: `<palette[${i}]>`, reason: `不是字符串（${typeof state}）` });
+      errors.push({ state: `<palette[${i}]>`, reason: `不是字符串（${typeof state}）` });
       continue;
     }
     if (seen.has(state)) {
       bad++;
       badStateSet.add(state);
-      if (errors.length < MAX_ERRORS) errors.push({ state, reason: 'palette 里重复出现（契约 §2 不允许重复项）' });
+      errors.push({ state, reason: 'palette 里重复出现（契约 §2 不允许重复项）' });
       continue;
     }
     seen.add(state);
@@ -223,7 +218,7 @@ export function validatePalette(palette, opts = {}) {
     if (reason) {
       bad++;
       badStateSet.add(state);
-      if (errors.length < MAX_ERRORS) errors.push({ state, reason });
+      errors.push({ state, reason });
     }
   }
 
@@ -235,7 +230,6 @@ export function validatePalette(palette, opts = {}) {
     checked: palette.length,
     badStates: bad,
     badStateSet,
-    truncated: bad > errors.length,
   };
 }
 
@@ -244,17 +238,17 @@ export function validatePalette(palette, opts = {}) {
  * @param {import('./ir.mjs').VoxelGrid} grid
  * @param {{dataVersion?:number}} opts 省略时用 grid.dataVersion（readSchem 会带上）
  * @returns {{ok:boolean, errors:{state:string,reason:string}[], dataVersion:number|null, version:string|null,
- *            checked:number, errorCells:number, truncated:boolean}}
+ *            checked:number, errorCells:number}}
  */
 export function validateGrid(grid, opts = {}) {
   const structural = [];
-  const push = (state, reason) => { if (structural.length < MAX_ERRORS) structural.push({ state, reason }); };
+  const push = (state, reason) => { structural.push({ state, reason }); };
 
   if (!grid || typeof grid !== 'object') {
     return {
       ok: false,
       errors: [{ state: '<grid>', reason: '不是 VoxelGrid 对象' }],
-      dataVersion: null, version: null, checked: 0, errorCells: 0, truncated: false,
+      dataVersion: null, version: null, checked: 0, errorCells: 0,
     };
   }
 
@@ -288,7 +282,7 @@ export function validateGrid(grid, opts = {}) {
   const base = validatePalette(Array.isArray(grid.palette) ? grid.palette : [], { dataVersion });
 
   // 结构错误排在前面；两者都保留
-  const errors = [...structural, ...base.errors].slice(0, MAX_ERRORS);
+  const errors = [...structural, ...base.errors];
   const allErrors = structural.length + (base.badStates ?? base.errors.length);
 
   // 非法状态影响了多少格（只给计数，不逐格罗列；用未截断的 badStateSet 统计，保证数字准确）
@@ -311,7 +305,6 @@ export function validateGrid(grid, opts = {}) {
     checked: base.checked ?? 0,
     errorCells,
     badStates: base.badStates ?? 0,
-    truncated: allErrors > errors.length,
   };
 }
 
@@ -330,7 +323,7 @@ export async function checkSchemBuffer(buf, opts = {}) {
     grid = readSchem(buf, opts);
   } catch (e) {
     const reason = e instanceof SchemError ? e.message : `解析失败：${e.message}`;
-    return { ok: false, errors: [{ state: '<file>', reason }], grid: null, dataVersion: null, version: null, checked: 0, errorCells: 0, truncated: false };
+    return { ok: false, errors: [{ state: '<file>', reason }], grid: null, dataVersion: null, version: null, checked: 0, errorCells: 0 };
   }
   const report = validateGrid(grid, opts);
   return {
@@ -342,15 +335,9 @@ export async function checkSchemBuffer(buf, opts = {}) {
   };
 }
 
-/** 把 report 渲染成给 agent 看的文本（有上限，铁律 10）。 */
-export function formatReport(report, limit = 20) {
-  const lines = [];
-  const shown = report.errors.slice(0, limit);
-  for (const e of shown) lines.push(`  ✗ ${e.state}: ${e.reason}`);
-  const hidden = report.errors.length - shown.length;
-  if (hidden > 0) lines.push(`  … 另有 ${hidden} 条同类错误已省略`);
-  if (report.truncated) lines.push(`  （错误总数 ${report.badStates ?? report.errors.length} 已截断到 ${MAX_ERRORS} 条上限）`);
-  return lines.join('\n');
+/** 把 report 完整渲染成给 agent 看的文本。 */
+export function formatReport(report) {
+  return report.errors.map((e) => `  ✗ ${e.state}: ${e.reason}`).join('\n');
 }
 
 // ─────────────────────────── 直接运行：node src/validate.mjs <file.schem> ───────────────────────────

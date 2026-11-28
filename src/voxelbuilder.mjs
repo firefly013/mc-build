@@ -37,8 +37,8 @@
  *     给出诊断，避免"静默转错"。`half` / `shape` 不旋转：rotateY 是绕竖直轴旋转，
  *     上下（half）与"角在朝向的哪一侧"（shape，旋转保手性）都不变。
  * D8. 诊断输出：常见实现直接 `console.warn/log`，其中 `placeComponent` 是**逐格**打
- *     "Rotated facing: ..."（一个大构件刷几千行，违反契约 §1.10 回执必须有上限）。
- *     → 全部收集进 `builder.diagnostics`（上限 20 条 + 全量计数），placeComponent 改成
+ *     "Rotated facing: ..."（一个大构件刷几千行，且每条都不可省略）。
+ *     → 全部收集进 `builder.diagnostics`，placeComponent 改成
  *       每次调用汇总一条；由调用方（`jsrun.mjs` → `grid.stats.diagnostics`）决定怎么报。
  * D9. `placeComponent` 重建 typeStr：原 `` `${type}?${properties}` `` 会把 `mode` 丢掉。
  *     → 按 `type:mode?props` 还原，mode 不再丢。
@@ -444,22 +444,14 @@ export class VoxelBuilder {
         this.groupCounter = 0; // Auto-increment group IDs
         this.currentPriority = 0; // Default priority for current group
         this._noiseSeed = 12345; // Fixed seed for deterministic noise
-        this.diagnostics = []; // [mc-build] 有上限的诊断（替代同类实现直接 console.*）
-        this._diagLimit = 20; // [mc-build]
-        this._diagCounts = { warn: 0, note: 0 }; // [mc-build] 全量计数（即使超过上限也记）
+        this.diagnostics = []; // [mc-build] 完整诊断（替代同类实现直接 console.*）
+        this._diagCounts = { warn: 0, note: 0 }; // [mc-build] 全量计数
     }
 
-    /**
-     * [mc-build] 收集一条诊断。最多保留 `_diagLimit` 条正文，超出只计数，
-     * 保证回执有上限（契约 §1.10）。同类实现此处是直接 console.warn / console.log。
-     */
+    /** [mc-build] 完整收集一条诊断，不折叠、不截断。 */
     _diag(kind, message) {
         this._diagCounts[kind === 'warn' ? 'warn' : 'note']++;
-        if (this.diagnostics.length < this._diagLimit) {
-            this.diagnostics.push({ kind, message });
-        } else if (this.diagnostics.length === this._diagLimit) {
-            this.diagnostics.push({ kind: 'info', message: `（诊断已达上限 ${this._diagLimit} 条，后续同类省略，计数见 diagnosticsCounts）` });
-        }
+        this.diagnostics.push({ kind, message });
     }
 
     /** [mc-build] */
@@ -826,7 +818,7 @@ export class VoxelBuilder {
                         }
                     } else {
                         blockedCells.push([wx, wy, wz]);
-                        if (audit.blockedSamples.length < 20) audit.blockedSamples.push({ asset: path, x: wx, y: wy, z: wz });
+                        audit.blockedSamples.push({ asset: path, x: wx, y: wy, z: wz });
                     }
                 }
             }
@@ -841,15 +833,15 @@ export class VoxelBuilder {
             );
         }
         if (blockedCells.length > 0) {
-            const sample = blockedCells.slice(0, 3).map((c) => `(${c.join(',')})`).join(' ');
+            const sample = blockedCells.map((c) => `(${c.join(',')})`).join(' ');
             if (strict) {
                 throw new Error(
                     `pasteSchem: 资产 ${path} 有 ${blockedCells.length}/${attempts} 格没贴进去（被更高优先级占用），` +
-                    `例如 ${sample}。大场景里静默丢格是灾难——调高放置组优先级（beginGroup priority），` +
+                    `失败坐标：${sample}。大场景里静默丢格是灾难——调高放置组优先级（beginGroup priority），` +
                     `或显式传 { strict: false } 接受丢格（会计入审计）`,
                 );
             }
-            this._warn(`pasteSchem: ${path} 有 ${blockedCells.length} 格被更高优先级挡掉（strict:false 放行），例如 ${sample}`);
+            this._warn(`pasteSchem: ${path} 有 ${blockedCells.length} 格被更高优先级挡掉（strict:false 放行）：${sample}`);
         }
         return placed;
     }
@@ -1295,7 +1287,7 @@ export class VoxelBuilder {
         if (this.voxels.length === before) {
             throw new Error(`setSign: (${x0},${y0},${z0}) 被更高优先级方块占着，牌子没放进去`);
         }
-        const front = arr.slice(0, 4);
+        const front = [...arr];
         while (front.length < 4) front.push('');
         (this.blockEntities ?? (this.blockEntities = [])).push({
             x: x0, y: y0, z: z0, id: 'minecraft:sign', front_text: front, waxed: !!options.waxed,

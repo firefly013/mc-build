@@ -196,10 +196,9 @@ async function resolveDataVersion(flags) {
   if (!entry) {
     const known = mcd.versions.pc
       .filter((v) => v.releaseType === 'release')
-      .slice(-8)
       .map((v) => v.minecraftVersion)
       .join(', ');
-    die(`--mc 不认识版本 "${target}"。近期版本：${known}\n（也可以直接用 --data-version 给数字）`);
+    die(`--mc 不认识版本 "${target}"。已知版本：${known}\n（也可以直接用 --data-version 给数字）`);
   }
   return entry.dataVersion;
 }
@@ -301,11 +300,8 @@ async function cmdBuild(args) {
   const v = validateGrid(grid, { dataVersion });
   if (!v.ok) {
     process.stderr.write(`mc-build: palette 校验失败（${v.errors.length} 条）：\n`);
-    for (const err of v.errors.slice(0, 20)) {
+    for (const err of v.errors) {
       process.stderr.write(`  - ${err.state}: ${err.reason}\n`);
-    }
-    if (v.errors.length > 20) {
-      process.stderr.write(`  …另有 ${v.errors.length - 20} 条\n`);
     }
     process.exit(1);
   }
@@ -334,17 +330,9 @@ async function cmdBuild(args) {
   if (!args.flags.noSelfcheck) {
     const { selfcheck } = await import('./selfcheck.mjs');
     const shotsDir = args.flags.shots ?? resolve(dirname(out) || '.');
-    // 视角选择：--views 显式覆盖；>30 万格自动砍成 top+两立面（等距图逐块太慢）
-    let views;
-    if (args.flags.views) {
-      views = String(args.flags.views).split(',').map((s) => s.trim()).filter(Boolean);
-    } else if (nonAir > 300000) {
-      views = ['top', 'south', 'east'];
-      process.stderr.write(
-        `mc-build: ⚠ 场景 ${nonAir} 格（>30 万），自检默认只出俯视+两立面（等距图逐块渲染太慢）；` +
-        `需要别的视角用 --views main,south,top 覆盖\n`,
-      );
-    }
+    const views = args.flags.views
+      ? String(args.flags.views).split(',').map((s) => s.trim()).filter(Boolean)
+      : undefined;
     try {
       sc = selfcheck(grid, {
         dataVersion,
@@ -457,14 +445,12 @@ async function cmdBuild(args) {
     if (groupReport) {
       process.stdout.write(`\n分组报告（${groupReport.length} 组）：\n`);
       process.stdout.write(`  ${'组名'.padEnd(26)}${'格数'.padStart(8)}  palette  无支撑  不连通\n`);
-      const rows = groupReport.slice(0, 30);
-      for (const g of rows) {
+      for (const g of groupReport) {
         process.stdout.write(
           `  ${String(g.name).padEnd(26)}${String(g.blocks).padStart(8)}${String(g.paletteSize).padStart(9)}` +
           `${String(g.unsupported).padStart(8)}${String(g.detached).padStart(8)}\n`,
         );
       }
-      if (groupReport.length > rows.length) process.stdout.write(`  …另有 ${groupReport.length - rows.length} 组\n`);
     }
     if (grid.stats?.blockEntities) {
       process.stdout.write(`\n方块实体：${grid.stats.blockEntities} 个（NBT 完整写入 .schem 的 BlockEntities）\n`);
@@ -536,7 +522,7 @@ async function cmdPreview(args) {
     const names = grid.stats?.groupNames ?? [];
     const idx = names.indexOf(args.flags.highlightGroup);
     if (idx < 0) {
-      const preview = names.filter(Boolean).slice(0, 8).join(' / ');
+      const preview = names.filter(Boolean).join(' / ');
       die(`--highlight-group 找不到分组 "${args.flags.highlightGroup}"。脚本里有：${preview || '(没有分组)'}`);
     }
     const gi = grid.stats.groupIndex;
@@ -678,7 +664,7 @@ async function cmdCheck(args) {
     nonAir: grid.data.reduce((n, x) => n + (x !== 0 ? 1 : 0), 0),
     distinctStates: hist.length,
     invalidCount: v.errors.length,
-    invalid: v.errors.slice(0, 20),
+    invalid: v.errors,
   };
 
   if (args.flags.json) {
@@ -809,8 +795,7 @@ async function cmdEmit(args) {
         (s.tooLong > 0 ? ` · ✖ ${s.tooLong} 条超过 ${MAX_COMMAND_CHARS}` : '') +
         '\n',
     );
-    for (const command of plan.commands.slice(0, 10)) process.stdout.write(`  ${command}\n`);
-    if (plan.commands.length > 10) process.stdout.write(`  …… 还有 ${plan.commands.length - 10} 条\n`);
+    for (const command of plan.commands) process.stdout.write(`  ${command}\n`);
   }
   process.exit(plan.ok ? 0 : 1);
 }

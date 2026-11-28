@@ -224,6 +224,8 @@ SELFCHECK OK  19x13x19 · origin -2,0,-2
 
 ## CLI 参考
 
+脚本 console、诊断、校验错误、自检异常簇、分组报告和施工计划都完整输出，不设条数或字符上限。ASCII 按自然尺寸生成；协议与资源超限明确失败，不截断后继续。
+
 ```
 mc-build build   <script.js>  -o <out.schem> [--mc VERSION] [--format schem|schem2]
                               [--views top,south,east] [--group-report] [--timeout MS] [--json]
@@ -241,7 +243,7 @@ mc-build emit    <in.schem>   [--origin x,y,z] [--clear-air] [--max-fill N] [--j
 |---|---|
 | `--mc VERSION` | 目标 Minecraft 版本，默认 `1.21.11`（也可用 `--data-version` 直接给数字） |
 | `--format schem\|schem2` | `schem` 写 Sponge **v3**；`schem2` 写 **v2**（Baritone 的 `#build` 只认 v2） |
-| `--views a,b,c` | 覆盖默认 6 视角；>30 万格的场景自动降为 `top,south,east` |
+| `--views a,b,c` | 覆盖默认 6 视角；所有场景都完整出图，不因体素数量自动删视角 |
 | `--timeout MS` | 脚本执行时限，默认 5000（超时是硬错误） |
 | `--group-report` | 输出分组统计（每组格数 / palette / 悬空 / 不连通）与贴图审计 |
 | `--json` | 结构化输出，便于 agent 解析 |
@@ -259,7 +261,7 @@ mc-build emit    <in.schem>   [--origin x,y,z] [--clear-air] [--max-fill N] [--j
 | `--highlight-group NAME` | 高亮指定分组（橙色） |
 | `--highlight-unconnected` | 高亮与地面不连通的格（红色） |
 | `--orbit N` | 绕一圈渲 N 帧，写 `<base>.orbit00.png` … |
-| `--ascii` | 额外打印 ASCII 侧影 |
+| `--ascii` | 额外打印完整 ASCII 侧影，不按固定行列数降采样 |
 
 **为什么默认正交**：判断开间大小、比例是否走样，正交才不会骗人。要看空间感再切 `--persp`。
 

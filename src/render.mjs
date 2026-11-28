@@ -732,8 +732,8 @@ function hlRGBAt(hl, key, defaultRGB) {
 const DEFAULTS = {
   maxWidth: 1400,
   maxHeight: 1100,
-  asciiWidth: 72,
-  asciiHeight: 40,
+  asciiWidth: Infinity,
+  asciiHeight: Infinity,
   background: null,
   highlight: null,
   highlightSpace: 'local',
@@ -749,8 +749,6 @@ const DEFAULTS = {
   ruler: false,
   info: null,
 };
-
-const MAX_CANVAS = 8000;   // 单边像素硬上限，防止 zoom 给太大把内存打爆
 
 function resolveOpts(opts) {
   const o = { ...DEFAULTS, ...(opts ?? {}) };
@@ -888,8 +886,8 @@ export function renderPng(grid, opts) {
   if (lookAt && o.persp) {
     // [D23] 自由相机 + 透视 = bpy 语义：镜头与窗口固定，fov 改变构图（不许被自动取景吃掉）。
     // 窗口 = maxWidth×maxHeight；目标平面处半高对应 (CH−PAD×2−HEAD)/2 像素。
-    CW = Math.min(o.maxWidth, MAX_CANVAS);
-    CH = Math.min(o.maxHeight, MAX_CANVAS);
+    CW = o.maxWidth;
+    CH = o.maxHeight;
     const mult = zoom || 1;
     zoom = ((CH - PAD * 2 - HEAD) / 2) / (lookAt.dist * Math.tan((o.fov * DEG) / 2)) * mult;
     ox = CW / 2 - o.shiftX * CW;
@@ -899,10 +897,6 @@ export function renderPng(grid, opts) {
       zoom = Math.floor(Math.min((o.maxWidth - PAD * 2) / Math.max(wUnits, 1e-6), (o.maxHeight - PAD * 2 - HEAD) / Math.max(hUnits, 1e-6)));
       zoom = Math.max(1, Math.min(zoom, 64));
     }
-    // 硬上限
-    if (wUnits * zoom + PAD * 2 > MAX_CANVAS) zoom = Math.max(1, Math.floor((MAX_CANVAS - PAD * 2) / wUnits));
-    if (hUnits * zoom + PAD * 2 + HEAD > MAX_CANVAS) zoom = Math.max(1, Math.floor((MAX_CANVAS - PAD * 2 - HEAD) / hUnits));
-
     CW = Math.max(8, Math.ceil(wUnits * zoom) + PAD * 2);
     CH = Math.max(8, Math.ceil(hUnits * zoom) + PAD * 2 + HEAD);
     // 镜头移位：按画面宽/高的比例平移取景框（正值 = 框向右/向上移 → 内容向左/向下移）
@@ -1046,8 +1040,6 @@ function renderElevation(grid, box, o, view) {
     zoom = Math.floor(Math.min((o.maxWidth - PAD * 2) / cols, (o.maxHeight - PAD * 2 - HEAD) / rows));
     zoom = Math.max(1, Math.min(zoom, 64));
   }
-  if (cols * zoom + PAD * 2 > MAX_CANVAS) zoom = Math.max(1, Math.floor((MAX_CANVAS - PAD * 2) / cols));
-  if (rows * zoom + PAD * 2 + HEAD > MAX_CANVAS) zoom = Math.max(1, Math.floor((MAX_CANVAS - PAD * 2 - HEAD) / rows));
 
   const CW = Math.max(8, cols * zoom + PAD * 2);
   const CH = Math.max(8, rows * zoom + PAD * 2 + HEAD);
@@ -1143,8 +1135,6 @@ function renderPlan(grid, box, o, view) {
     zoom = Math.floor(Math.min((o.maxWidth - PAD * 2) / cols, (o.maxHeight - PAD * 2 - HEAD) / rows));
     zoom = Math.max(1, Math.min(zoom, 64));
   }
-  if (cols * zoom + PAD * 2 > MAX_CANVAS) zoom = Math.max(1, Math.floor((MAX_CANVAS - PAD * 2) / cols));
-  if (rows * zoom + PAD * 2 + HEAD > MAX_CANVAS) zoom = Math.max(1, Math.floor((MAX_CANVAS - PAD * 2 - HEAD) / rows));
 
   const CW = Math.max(8, cols * zoom + PAD * 2);
   const CH = Math.max(8, rows * zoom + PAD * 2 + HEAD);
@@ -1322,7 +1312,11 @@ function assignSymbols(names) {
     let sym = null;
     for (const c of letters) if (!used.has(c)) { sym = c; break; }
     if (!sym) for (const c of SYMBOL_POOL) if (!used.has(c)) { sym = c; break; }
-    sym = sym ?? '?';
+    if (!sym) {
+      let code = 0x3400;
+      while (used.has(String.fromCodePoint(code))) code++;
+      sym = String.fromCodePoint(code);
+    }
     used.add(sym);
     out.set(name, sym);
   }
@@ -1411,17 +1405,7 @@ export function renderAscii(grid, opts) {
     if (painted) wrote++;
   }
 
-  // 图例也限宽：别让一行 12 个方块名把终端撑爆（至少留一条，其余折叠成 (+N more)）
-  const legendBudget = Math.max(cols, 72);
-  const parts = [];
-  for (const name of names) {
-    const piece = `${symOf.get(name)}=${name.replace(/^minecraft:/, '')}`;
-    if (parts.length && `# legend: ${parts.concat(piece).join('  ')}`.length > legendBudget - 16) break;
-    parts.push(piece);
-  }
-  const omitted = names.length - parts.length;
-  let legend = `# legend: ${parts.join('  ')}`;
-  if (omitted) legend += `  (+${omitted} more)`;
+  let legend = `# legend: ${names.map((name) => `${symOf.get(name)}=${name.replace(/^minecraft:/, '')}`).join('  ')}`;
   if (hl.size) legend += '  !=low-confidence';
   if (wrote === 0) legend += '  (empty grid)';
 
@@ -1474,16 +1458,7 @@ function asciiElevation(grid, box, o, view) {
     }
     lines.push(row);
   }
-  const legendBudget = Math.max(cols, 72);
-  const parts = [];
-  for (const name of names) {
-    const piece = `${symOf.get(name)}=${name.replace(/^minecraft:/, '')}`;
-    if (parts.length && `# legend: ${parts.concat(piece).join('  ')}`.length > legendBudget - 16) break;
-    parts.push(piece);
-  }
-  const omitted = names.length - parts.length;
-  let legend = `# legend: ${parts.join('  ')}`;
-  if (omitted) legend += `  (+${omitted} more)`;
+  let legend = `# legend: ${names.map((name) => `${symOf.get(name)}=${name.replace(/^minecraft:/, '')}`).join('  ')}`;
   if (hl.size) legend += '  !=low-confidence';
   return [
     `# ${view.face} elevation (orthographic) | grid ${grid.size.x}x${grid.size.y}x${grid.size.z} | ${cols}x${rows} blocks | 1 char = 1 block`,
@@ -1521,16 +1496,7 @@ function asciiPlan(grid, box, o) {
     }
     lines.push(row);
   }
-  const legendBudget = Math.max(box.x1 - box.x0 + 1, 72);
-  const parts = [];
-  for (const name of names) {
-    const piece = `${symOf.get(name)}=${name.replace(/^minecraft:/, '')}`;
-    if (parts.length && `# legend: ${parts.concat(piece).join('  ')}`.length > legendBudget - 16) break;
-    parts.push(piece);
-  }
-  const omitted = names.length - parts.length;
-  let legend = `# legend: ${parts.join('  ')}`;
-  if (omitted) legend += `  (+${omitted} more)`;
+  let legend = `# legend: ${names.map((name) => `${symOf.get(name)}=${name.replace(/^minecraft:/, '')}`).join('  ')}`;
   if (hl.size) legend += '  !=low-confidence';
   return [
     `# plan (top view) | grid ${grid.size.x}x${grid.size.y}x${grid.size.z} | footprint ${box.x1 - box.x0 + 1}x${box.z1 - box.z0 + 1}` +

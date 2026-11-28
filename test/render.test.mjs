@@ -523,7 +523,7 @@ function modelSideX(buf) {
     const body = lines.filter((l) => !l.startsWith('#'));
     ok(body.every((l) => l.length <= 20), `侧影每行不超过 asciiWidth（最长 ${Math.max(...body.map((l) => l.length))}）`);
     ok(body.length <= 12, '侧影行数不超过 asciiHeight');
-    ok(lines.every((l) => l.length <= 140), '整体不出现超长行（图例会折叠）');
+    ok(lines.every((l) => l.length <= 140), '这个简单样例没有超长行');
     ok(renderAscii(g, { asciiWidth: 200 }).length > narrow.length, '给宽一点就画细一点');
   }
   ok(sha(renderPng(g, { highlight: 'garbage' })) === sha(renderPng(g)), '非法 highlight 当作没有');

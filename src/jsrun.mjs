@@ -154,7 +154,7 @@ function makeSafeCrypto() {
 }
 
 /**
- * 收集脚本自己的 console 输出（有上限，契约 §1.10）。
+ * 完整收集脚本自己的 console 输出。
  *
  * `stats.console` 是**已经格式化好的字符串数组**，调用方直接拼就能打印
  * （`process.stdout.write('  [脚本] ' + line)`），不会出现 `[object Object]`；
@@ -162,12 +162,7 @@ function makeSafeCrypto() {
  * `warn` / `error` 带 `[warn]` / `[error]` 前缀，方便一眼看出是告警还是普通调试。
  */
 function makeSafeConsole(sink) {
-  const MAX = 20;
   const push = (level, prefix) => (...args) => {
-    if (sink.length >= MAX) {
-      sink.dropped++;
-      return;
-    }
     const message = formatConsoleArgs(args);
     sink.push({ level, message, text: prefix + message });
   };
@@ -191,9 +186,8 @@ function formatConsoleArgs(args) {
   return args.map((a) => inspectValue(a)).join(' ');
 }
 
-/** 把任意值变成一行可读文本；不抛异常，也有长度上限（回执必须有上限）。 */
+/** 把任意值变成一行可读文本；不抛异常，也不截断。 */
 function inspectValue(value) {
-  const MAX = 2000;
   let text;
   try {
     if (typeof value === 'string') text = value;
@@ -214,7 +208,6 @@ function inspectValue(value) {
       text = '[不可序列化对象]';
     }
   }
-  if (text.length > MAX) text = `${text.slice(0, MAX)}…（共 ${text.length} 字符，已截断）`;
   return text;
 }
 
@@ -224,7 +217,6 @@ function inspectValue(value) {
  */
 export function createSandbox(builder, opts = {}) {
   const consoleSink = [];
-  consoleSink.dropped = 0;
   const context = {
     builder,
     Math: makeSafeMath(),
@@ -765,7 +757,6 @@ export function runJsScript(code, opts = {}) {
   const consoleSink = context.__consoleSink;
   stats.console = consoleSink.map((e) => e.text);
   stats.consoleEntries = consoleSink.map((e) => ({ level: e.level, message: e.message }));
-  stats.consoleDropped = consoleSink.dropped ?? 0;
   stats.fenced = lineOffset > 0 || clean !== String(code ?? '');
 
   Object.defineProperty(grid, 'stats', {
