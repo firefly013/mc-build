@@ -23,7 +23,7 @@
 
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { isAbsolute, relative, resolve, sep, win32 } from 'node:path';
 import { stripTypeScriptTypes } from 'node:module';
 import { VoxelBuilder } from './voxelbuilder.mjs';
 import { createGrid, set as gridSet, countNonAir, histogram } from './ir.mjs';
@@ -280,7 +280,9 @@ function resolveInsideJail(baseDir, request, what, jailDir = baseDir) {
   if (typeof request !== 'string' || !request.trim()) {
     throw new Error(`[${what}] 参数必须是相对路径字符串（相对主脚本所在目录）`);
   }
-  if (isAbsolute(request)) {
+  // 同时认 POSIX 与 Windows 的绝对路径：脚本可能跨平台书写（如 C:/x.js），
+  // 在 POSIX 上它不是绝对路径，但也不该被当成牢笼内的相对路径去解析。
+  if (isAbsolute(request) || win32.isAbsolute(request)) {
     throw new Error(`[${what}] 只接受相对路径（相对主脚本所在目录），收到绝对路径 ${request}`);
   }
   const target = resolve(baseDir, request);
