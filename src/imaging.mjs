@@ -68,8 +68,10 @@ export function rasterizeText(text, opts = {}) {
 
   const lines = str.split('\n');
 
-  // 每行：按 100px 排版取墨迹包围盒，再按行宽比例放大到 4×目标高度渲染，
-  // 保证不同行在最终掩码里字号一致（都缩放到 height）。
+  // 每行先按 100px 量墨迹高度，再以「墨迹高 = height×SS」重新排版渲染，
+  // 最后按 4× 覆盖率降采样到 height——保证不同行的字号一致、细笔画不被
+  // 大倍率降采样整条丢掉（纯 100px 直接降到 height 时，1 格对应源图近 20px，
+  // 细笔画覆盖率可能低于 0.5 而整行消失）。
   const lineMasks = [];
   let outW = 1;
   for (const line of lines) {
@@ -79,14 +81,27 @@ export function rasterizeText(text, opts = {}) {
     const m = probe.measureText(line);
     const inkW = Math.max(1, Math.ceil((m.actualBoundingBoxLeft ?? 0) + (m.actualBoundingBoxRight ?? 0)));
     const inkH = Math.max(1, Math.ceil((m.actualBoundingBoxAscent ?? 80) + (m.actualBoundingBoxDescent ?? 20)));
-    const pxW = inkW + 8, pxH = inkH + 8;
+    // 目标墨迹高 = height×SS；同时限制画布宽度，避免长文本撞 canvas 尺寸上限。
+    const fontPx = Math.max(
+      1,
+      Math.min(
+        Math.round((100 * height * SS) / inkH),
+        Math.floor((16384 * 100) / inkW),
+      ),
+    );
+    const probeScaled = createCanvas(8, 8).getContext('2d');
+    probeScaled.font = (bold ? 'bold ' : '') + `${fontPx}px ${font}`;
+    const ms = probeScaled.measureText(line);
+    const sInkW = Math.max(1, Math.ceil((ms.actualBoundingBoxLeft ?? 0) + (ms.actualBoundingBoxRight ?? 0)));
+    const sInkH = Math.max(1, Math.ceil((ms.actualBoundingBoxAscent ?? 0) + (ms.actualBoundingBoxDescent ?? 0)));
+    const pxW = sInkW + 8, pxH = sInkH + 8;
 
     const cv = createCanvas(pxW, pxH);
     const ctx = cv.getContext('2d');
     ctx.fillStyle = '#000';
-    ctx.font = (bold ? 'bold ' : '') + `100px ${font}`;
+    ctx.font = (bold ? 'bold ' : '') + `${fontPx}px ${font}`;
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText(line, 4 + (m.actualBoundingBoxLeft ?? 0), 4 + (m.actualBoundingBoxAscent ?? 0));
+    ctx.fillText(line, 4 + (ms.actualBoundingBoxLeft ?? 0), 4 + (ms.actualBoundingBoxAscent ?? 0));
 
     const img = ctx.getImageData(0, 0, pxW, pxH).data;
     // 裁墨迹包围盒（alpha 阈值 128）
