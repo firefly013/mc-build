@@ -23,5 +23,8 @@
     "minecraft-block-reader": "^2.1.0",
     "nucleation": "^0.10.24",
     "typescript": "^5.9.3"
+  },
+  "allowScripts": {
+    "canvas@3.2.3": true
   }
 }
