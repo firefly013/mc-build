@@ -13,7 +13,7 @@ import { createCanvas } from 'canvas';
 import minecraftData from 'minecraft-data';
 
 import { runJsScript } from '../src/jsrun.mjs';
-import { decodePng } from '../src/imaging.mjs';
+import { decodePng, rasterizeText } from '../src/imaging.mjs';
 import { BLOCK_COLORS } from '../src/blockcolors.mjs';
 import { VoxelBuilder } from '../src/voxelbuilder.mjs';
 
@@ -180,16 +180,23 @@ test('drawText：字体缺失出声（diagnostics 带 warn），存在的字体�
   const warns = (grid.stats.diagnostics ?? []).filter((d) => d.kind === 'warn' && /不可用/.test(d.message));
   assert.equal(warns.length, 1, `应有字体回退警告，实际 ${JSON.stringify(grid.stats.diagnostics)}`);
 
-  // 中文：回退字体无 CJK 字形 → 零墨迹 → 硬报错（不静默出空图）
-  mustThrow(
-    () => runJsScript("builder.drawText('你好', 0, 0, 0, 'red_concrete', { height: 6, font: '\"__no_such_font_xyz__\", monospace' });", { dataVersion: DV }),
-    /没有产生方块/,
-    'CJK 零墨迹',
-  );
+  // 中文：回退字体可能没有 CJK 字形 → 零墨迹 → 硬报错（不静默出空图）。
+  // 但 Linux 的 fontconfig 会给 monospace 补 CJK 字形，此时有方块也是对的；
+  // 唯一不允许的是「没报错却没有方块」——那在 drawText 里本来就会抛。
+  try {
+    runJsScript("builder.drawText('你好', 0, 0, 0, 'red_concrete', { height: 6, font: '\"__no_such_font_xyz__\", monospace' });", { dataVersion: DV });
+  } catch (err) {
+    assert.match(err.message, /没有产生方块/, '缺字体中文若失败必须明确指出没有产生方块');
+  }
 
-  // 本机存在的字体不误报
+  // 本机存在的字体不误报：动态挑一个真实可用、且不与通用族回退同宽的命名字体，
+  // 不依赖 Windows 专有的 Microsoft YaHei。
+  const localFont = ['Microsoft YaHei', 'DejaVu Sans', 'Liberation Sans', 'PingFang SC'].find((f) => {
+    try { return !rasterizeText('永A', { height: 6, font: `"${f}"` }).fontFallback; } catch { return false; }
+  });
+  assert.ok(localFont, '本机应至少有一个可用的命名字体（候选列表见测试）');
   const ok = runJsScript(
-    "builder.drawText('你好', 0, 0, 0, 'red_concrete', { height: 6, font: '\"Microsoft YaHei\"' });\n",
+    `builder.drawText('你好', 0, 0, 0, 'red_concrete', { height: 6, font: '"${localFont}"' });\n`,
     { dataVersion: DV },
   );
   const falseWarns = (ok.stats.diagnostics ?? []).filter((d) => d.kind === 'warn' && /不可用/.test(d.message));
