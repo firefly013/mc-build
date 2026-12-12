@@ -406,7 +406,6 @@ async function cmdBuild(args) {
     lowConfidenceCount: lowConfidence.length,
     warnings,
     scriptConsole,
-    commands: grid.commands ?? [],
     paste: grid.stats?.paste ?? null,
     blockEntities: grid.stats?.blockEntities ?? 0,
     groups: grid.stats?.groups ?? null,
@@ -797,7 +796,7 @@ async function cmdEmit(args) {
         (s.tooLong > 0 ? ` · ✖ ${s.tooLong} 条超过 ${MAX_COMMAND_CHARS}` : '') +
         '\n',
     );
-    for (const command of plan.commands) process.stdout.write(`  ${command}\n`);
+    for (const command of plan.commands) process.stdout.write(`  ${command.text}\n`);
   }
   process.exit(plan.ok ? 0 : 1);
 }

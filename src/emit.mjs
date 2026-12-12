@@ -10,6 +10,9 @@
  *   · 不做"看起来差不多"的替换：状态串原样写进命令；
  *   · 只从体素推导，不读生成脚本（与 L2 同一条规矩）。
  *
+ * 命令是对象 `{text, state, region}`：text 原样发送；state/region 是下游世界校验的
+ * 结构化依据——消费者永远不再解析命令文本。region 对非空气体素恰好分区一次（测试证明）。
+ *
  * 合并是**贪心长方体**：先沿 +x 拉长，再沿 +z 拉宽，最后沿 +y 拔高。
  * 一片同料地面因此是一条 `/fill`，而不是几千条 `/setblock`。
  */
@@ -235,11 +238,19 @@ export function planPlacement(grid, options = {}) {
     for (const part of splitBox(box, maxFill)) {
       const from = `${part.x1 + origin.x} ${part.y1 + origin.y} ${part.z1 + origin.z}`;
       const to = `${part.x2 + origin.x} ${part.y2 + origin.y} ${part.z2 + origin.z}`;
+      const region = {
+        x1: part.x1 + origin.x,
+        y1: part.y1 + origin.y,
+        z1: part.z1 + origin.z,
+        x2: part.x2 + origin.x,
+        y2: part.y2 + origin.y,
+        z2: part.z2 + origin.z,
+      };
       if (part.x1 === part.x2 && part.y1 === part.y2 && part.z1 === part.z2) {
-        commands.push(`/setblock ${from} ${part.state} replace`);
+        commands.push({ text: `/setblock ${from} ${part.state} replace`, state: part.state, region });
         setblocks += 1;
       } else {
-        commands.push(`/fill ${from} ${to} ${part.state} replace`);
+        commands.push({ text: `/fill ${from} ${to} ${part.state} replace`, state: part.state, region });
         fills += 1;
       }
     }
@@ -247,11 +258,15 @@ export function planPlacement(grid, options = {}) {
 
   entityCells.sort((a, b) => a.y - b.y || a.z - b.z || a.x - b.x);
   for (const cell of entityCells) {
-    commands.push(`/setblock ${cell.x} ${cell.y} ${cell.z} ${cell.state}${snbt({ t: TAG.COMPOUND, v: cell.nbt })} replace`);
+    commands.push({
+      text: `/setblock ${cell.x} ${cell.y} ${cell.z} ${cell.state}${snbt({ t: TAG.COMPOUND, v: cell.nbt })} replace`,
+      state: cell.state,
+      region: { x1: cell.x, y1: cell.y, z1: cell.z, x2: cell.x, y2: cell.y, z2: cell.z },
+    });
     setblocks += 1;
   }
 
-  const tooLong = commands.filter((command) => command.length > MAX_COMMAND_CHARS);
+  const tooLong = commands.filter((command) => command.text.length > MAX_COMMAND_CHARS).map((command) => command.text);
   return {
     ok: tooLong.length === 0,
     size,
@@ -268,7 +283,7 @@ export function planPlacement(grid, options = {}) {
       setblocks,
       entities: entityCells.length,
       commands: commands.length,
-      maxCommandLength: commands.reduce((max, command) => Math.max(max, command.length), 0),
+      maxCommandLength: commands.reduce((max, command) => Math.max(max, command.text.length), 0),
       tooLong: tooLong.length,
     },
     commands,
