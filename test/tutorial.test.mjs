@@ -18,7 +18,7 @@ assert.equal(full.status, 0, full.stderr);
 for (const text of [
   'mc-build build', 'mc-build preview', 'mc-build check', 'mc-build assets', 'mc-build emit',
   '--data-version', '--ground-seed', '--no-hanging-support', '--no-selfcheck', '--shots',
-  '--shift-x', '--highlight-unconnected', '--max-fill', '--clear-air',
+  '--shift-x', '--highlight-unconnected', '--max-fill', '--clear-air', '--manifest',
   'builder.fill', 'builder.pasteSchem', 'builder.defineComponent', 'builder.randomAt',
   'Math.random', '退出码', 'SELFCHECK',
 ]) assert.ok(full.stdout.includes(text), `完整教程缺少 ${text}`);
@@ -28,7 +28,18 @@ assert.equal(build.status, 0, build.stderr);
 assert.match(build.stdout, /--views/);
 assert.match(build.stdout, /--timeout/);
 assert.match(build.stdout, /--ground-seed/);
+for (const field of ['selfcheck.images', 'selfcheck.asciiPath', 'selfcheck.planPath', 'selfcheck.materials']) {
+  assert.ok(build.stdout.includes(field), `build 教程缺少带层级的字段 ${field}`);
+}
+assert.ok(!build.stdout.includes('selfcheck.images / asciiPath'), 'build 教程不应把嵌套字段写成顶层字段');
 assert.ok(!build.stdout.includes('mc-build preview'), '单章不应混入其它命令章节');
+
+const selfcheckTutorial = run(['tutorial', 'selfcheck']);
+assert.equal(selfcheckTutorial.status, 0, selfcheckTutorial.stderr);
+for (const field of ['selfcheck.images', 'selfcheck.asciiPath', 'selfcheck.planPath', 'selfcheck.materials']) {
+  assert.ok(selfcheckTutorial.stdout.includes(field), `selfcheck 教程缺少带层级的字段 ${field}`);
+}
+assert.ok(!selfcheckTutorial.stdout.includes('（materials）'), 'selfcheck 教程不应把嵌套字段写成顶层字段');
 
 const missing = run(['tutorial', 'not-a-chapter']);
 assert.equal(missing.status, 2);
@@ -41,7 +52,7 @@ assert.equal(run(['help', 'tutorial']).stdout, tutorialHelp.stdout);
 
 const buildHelp = run(['build', '--help']);
 assert.equal(buildHelp.status, 0, buildHelp.stderr);
-for (const flag of ['--mc', '--data-version', '--format', '--views', '--group-report', '--timeout', '--infer-states', '--ground-seed', '--no-hanging-support', '--no-selfcheck', '--shots', '--json']) {
+for (const flag of ['--mc', '--data-version', '--format', '--views', '--group-report', '--timeout', '--infer-states', '--ground-seed', '--no-hanging-support', '--no-selfcheck', '--shots', '--json', '--manifest']) {
   assert.ok(buildHelp.stdout.includes(flag), `build --help 缺少 ${flag}`);
 }
 
@@ -50,7 +61,7 @@ const direct = run(['preview', '-h']);
 assert.equal(alias.status, 0, alias.stderr);
 assert.equal(direct.status, 0, direct.stderr);
 assert.equal(alias.stdout, direct.stdout);
-for (const flag of ['--view', '--azimuth', '--elevation', '--eye', '--target', '--crop', '--orbit', '--persp', '--fov', '--shift-x', '--shift-y', '--ruler', '--highlight-group', '--highlight-unconnected', '--ascii', '--zoom', '--json']) {
+for (const flag of ['--view', '--azimuth', '--elevation', '--eye', '--target', '--crop', '--orbit', '--persp', '--fov', '--shift-x', '--shift-y', '--ruler', '--highlight-group', '--highlight-unconnected', '--ascii', '--zoom', '--json', '--manifest']) {
   assert.ok(alias.stdout.includes(flag), `preview 帮助缺少 ${flag}`);
 }
 

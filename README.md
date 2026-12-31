@@ -204,18 +204,73 @@ OK build → out/house.schem
   645 字节 · 19x13x19 · 1176 格 · palette 16 项 · Sponge v3 · DataVersion 3839
 
 SELFCHECK OK  19x13x19 · origin -2,0,-2
-  方块 1176 格 · palette 16 项 · 材料 12 种（stone_bricks 361 · dark_oak_planks 213 · …）
+  坐标口径：以下异常位置均为**世界坐标**（= 局部 + origin -2,0,-2）
+  方块 1176 格 · palette 16 项 · 材料 12 种（stone_bricks 361 · dark_oak_planks 213 · white_terracotta 192 · bricks 142 · spruce_planks 130 · dark_oak_stairs 117 · glass_pane 10 · stone_brick_slab 3 · dark_oak_door 2 · dark_oak_slab 2 · lantern 2 · spruce_door 2）
   合法性：palette 全部通过校验（目标版本 1.20.6）
-  悬空：下方无支撑 220 格 · 与地面不连通 0 格（落地 1176 格）
+  悬空：下方无支撑 220 格 · 与地面不连通 0 格（落地 1176 格） · 单面悬挂 11 格（只有一个邻块，观感悬）
+  楼梯：103 格下方无支撑（外沿 102 · 内部 1；判据=同级四邻有无空格）
+  · [stairs-unsupported] 103 格楼梯下方无支撑（外沿 102 · 内部 1）。挑檐、以及跨在空屋身上的屋面都属正常；后果是：走 --infer-states 时这些格子推不出朝向会留默认值，JS 路线显式写状态则无影响
+         13 格  x1..1 y8..8 z1..13
+         13 格  x13..13 y8..8 z1..13
+          9 格  x3..3 y9..9 z3..11
+          9 格  x11..11 y9..9 z3..11
+          9 格  x4..4 y10..10 z3..11
+          9 格  x10..10 y10..10 z3..11
+          9 格  x6..6 y11..11 z3..11
+          9 格  x8..8 y11..11 z3..11
+          9 格  x7..7 y12..12 z3..11
+          1 格  x3..3 y9..9 z1..1
+          1 格  x11..11 y9..9 z1..1
+          1 格  x3..3 y9..9 z13..13
+          1 格  x11..11 y9..9 z13..13
+          1 格  x4..4 y10..10 z1..1
+          1 格  x10..10 y10..10 z1..1
+          1 格  x4..4 y10..10 z13..13
+          1 格  x10..10 y10..10 z13..13
+          1 格  x6..6 y11..11 z1..1
+          1 格  x8..8 y11..11 z1..1
+          1 格  x6..6 y11..11 z13..13
+          1 格  x8..8 y11..11 z13..13
+          1 格  x7..7 y12..12 z1..1
+          1 格  x7..7 y12..12 z13..13
+  · [unsupported] 220 格下方直接是空气（挑檐/悬挑会命中，属正常；看簇的位置判断是不是设计意图）
+         81 格  x3..11 y5..5 z3..11
+         18 格  x4..5 y10..10 z3..11
+         18 格  x9..10 y10..10 z3..11
+         15 格  x1..2 y8..8 z1..13
+         15 格  x12..13 y8..8 z1..13
+          9 格  x3..3 y9..9 z3..11
+          9 格  x11..11 y9..9 z3..11
+          9 格  x6..6 y11..11 z3..11
+          9 格  x8..8 y11..11 z3..11
+          9 格  x7..7 y12..12 z3..11
+          4 格  x3..6 y4..4 z13..13
+          4 格  x8..11 y4..4 z13..13
+          2 格  x4..5 y10..10 z1..1
+          2 格  x9..10 y10..10 z1..1
+          2 格  x4..5 y10..10 z13..13
+          2 格  x9..10 y10..10 z13..13
+          1 格  x7..7 y2..2 z13..13
+          1 格  x7..7 y4..4 z12..12
+          1 格  x3..3 y9..9 z1..1
+          1 格  x11..11 y9..9 z1..1
+          1 格  x3..3 y9..9 z13..13
+          1 格  x11..11 y9..9 z13..13
+          1 格  x6..6 y11..11 z1..1
+          1 格  x8..8 y11..11 z1..1
+          1 格  x6..6 y11..11 z13..13
+          1 格  x8..8 y11..11 z13..13
+          1 格  x7..7 y12..12 z1..1
+          1 格  x7..7 y12..12 z13..13
   出图（6 视角，均确定性）：
-      main   out/house.main.png   241KB  sha 6d298723fd69  覆盖 42.1%
-      south  out/house.south.png   26KB  sha b02c02fca2a1  覆盖 52.3%
-      east   out/house.east.png    26KB  sha f18393293cf1  覆盖 63.9%
-      north  out/house.north.png   25KB  sha 48cd811e79c6  覆盖 52.3%
-      west   out/house.west.png    26KB  sha 9320c5c83b09  覆盖 63.9%
-      top    out/house.top.png     25KB  sha 539348e5961c  覆盖 93.6%
-  ASCII：out/house.ascii.txt
-  平面图：out/house.ascii-plan.txt
+      main   247KB  sha 3963196cc8e905ce438a97650418f19ed75f7f11354b10f46c09a305681ef937  覆盖 43.4%
+      south  24KB  sha 929de25fda272d0526166c275084c567d6744e5b95c4ff51d10eba74aaf8568c  覆盖 55.4%
+      east   24KB  sha 4b0c84ff9d5e3700f806802d4fd768c9b8c6a7517c69679d6e9d14a8573619a8  覆盖 67.8%
+      north  24KB  sha 447acde21f48a60350ff1cafb588eb4786e747ad44d583d875b22feefb481b6a  覆盖 55.4%
+      west   24KB  sha 2fe24e7e18151fcf7a9f7187d6757746888c5812cfb05311d3929438cbfe4fd7  覆盖 67.8%
+      top    24KB  sha 2bb493985dcaaf51744b7cc3a7712b56664c63256d2b421b3280e1d9da6f2801  覆盖 93.6%
+  ASCII 侧影：已生成
+  平面图：已生成
 ```
 
 把 `out/house.schem` 丢进游戏的 `schematics/` 目录，
@@ -241,9 +296,11 @@ mc-build help emit              # help 别名
 ```
 mc-build build   <script.js>  -o <out.schem> [--mc VERSION] [--format schem|schem2]
                               [--views top,south,east] [--group-report] [--timeout MS] [--json]
+                              [--manifest FILE]
 mc-build preview <in.schem>   -o <out.png>   [--view NAME | --azimuth D --elevation D
                               | --eye x,y,z --target x,y,z] [--crop x0,y0,z0,x1,y1,z1]
                               [--orbit N] [--persp [--fov D]] [--ruler [STEP]] [--ascii]
+                              [--manifest FILE]
 mc-build check   <in.schem>   [--json]
 mc-build assets  <dir>        [--json]
 mc-build emit    <in.schem>   [--origin x,y,z] [--clear-air] [--max-fill N] [--json] [-o FILE]
@@ -259,6 +316,10 @@ mc-build emit    <in.schem>   [--origin x,y,z] [--clear-air] [--max-fill N] [--j
 | `--timeout MS` | 脚本执行时限，默认 5000（超时是硬错误） |
 | `--group-report` | 输出分组统计（每组格数 / palette / 悬空 / 不连通）与贴图审计 |
 | `--json` | 结构化输出，便于 agent 解析 |
+| `--manifest FILE` | 把与 `--json` 相同的结构化 JSON 写到文件（父目录自动创建），含 `selfcheck.images` / `selfcheck.asciiPath` / `selfcheck.planPath` / `selfcheck.materials` 等字段；`--no-selfcheck` 时 `selfcheck` 为 `null`；stdout 仍按是否 `--json` 输出；编译或校验失败时不写 |
+
+人类可读回执不打印自动生成的图片/ASCII 路径（出图只列视角、大小、哈希与覆盖率，ASCII 侧影与平面图只标已生成）；
+`build` 首行仍回显传入的 `-o`。需要出图路径、ASCII 路径、材料清单等完整信息时用 `--json` 或 `--manifest FILE`。
 
 ### `preview` —— 任意角度出图
 
@@ -274,6 +335,11 @@ mc-build emit    <in.schem>   [--origin x,y,z] [--clear-air] [--max-fill N] [--j
 | `--highlight-unconnected` | 高亮与地面不连通的格（红色） |
 | `--orbit N` | 绕一圈渲 N 帧，写 `<base>.orbit00.png` … |
 | `--ascii` | 额外打印完整 ASCII 侧影，不按固定行列数降采样 |
+| `--manifest FILE` | 把与 `--json` 相同的结构化 JSON 写到文件（父目录自动创建），含 `out` / `asciiText` / `shots`（每张图的完整路径）等字段；`--json` 仍照常输出 |
+
+人类可读输出不打印自动生成的图片路径（单图只报字节数，转盘逐帧只报帧号、方位与仰角）；
+需要每张图的完整路径时用 `--json` 或 `--manifest FILE`。
+`--orbit` 可单独配合 `--elevation D` 调整俯仰（默认 30°），不需要成对给 `--azimuth`。
 
 **为什么默认正交**：判断开间大小、比例是否走样，正交才不会骗人。要看空间感再切 `--persp`。
 
@@ -295,7 +361,8 @@ mc-build emit    <in.schem>   [--origin x,y,z] [--clear-air] [--max-fill N] [--j
 | `--json` | 输出完整计划（命令、方块清单、统计） |
 | `-o FILE` | 把计划写成 JSON 文件 |
 
-原版聊天包最长 256 字符：超长命令不会被截断，而是列进 `tooLong` 并让退出码为 1。
+原版聊天包最长 256 字符：`stats.maxCommandChars` 固定为 256，`stats.maxCommandLength` 是当前最长命令；
+超长命令不会被截断，而是列进 `tooLong` 并让退出码为 1。
 
 `emit` 只产出计划，**不连接服务器、不执行任何命令**——执行由调用方决定。
 
@@ -403,6 +470,7 @@ mc-build tutorial errors
 
 **出图产物**：等距主视角 + 四立面 + 俯视平面，全部**确定性渲染**（无随机、无时间，
 颜色映射是纯函数，同一输入渲两次字节级一致——有测试常驻守着这条）。
+人类可读回执不列自动生成的图片/ASCII 路径；图片与 ASCII 的完整路径、材料清单（`selfcheck.images` / `selfcheck.asciiPath` / `selfcheck.planPath` / `selfcheck.materials`）在 `--json` 或 `--manifest` 的结构化结果里。
 
 ---
 

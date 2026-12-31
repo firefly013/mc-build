@@ -6,21 +6,20 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { runJsScript } from '../src/jsrun.mjs';
 import { writeSchem } from '../src/schem.mjs';
 import { createGrid, set as gridSet } from '../src/ir.mjs';
 import { VoxelBuilder } from '../src/voxelbuilder.mjs';
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const FIX = join(HERE, 'fixtures');
+const FIX = mkdtempSync(join(tmpdir(), 'mc-build-imports-'));
+process.on('exit', () => rmSync(FIX, { recursive: true, force: true }));
 const DV = 3839;
 
-/* ---- 夹具（幂等生成） ---- */
-mkdirSync(FIX, { recursive: true });
+/* ---- 夹具（每次在临时目录生成，不写仓库） ---- */
 writeFileSync(join(FIX, 'palette.js'), "return { HOT: 'red_concrete', COLD: 'blue_concrete' };\n");
 writeFileSync(
   join(FIX, 'comps.js'),

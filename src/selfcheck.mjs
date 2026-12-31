@@ -18,7 +18,7 @@
  *   - ASCII 侧影 + ASCII 平面图（给看不了图的调用方兜底）
  *   - 每张图标题栏烧进尺寸 / 格数 / 悬空数
  *
- * 回执完整给出统计、全部异常簇与图路径；不设条数或行数上限。
+ * 回执完整给出统计、全部异常簇与出图概况（不打印文件路径）；不设条数或行数上限。
  *
  * 悬空检测的三种口径（别混）：
  *   unsupported  该格下方直接是空气。屋檐/挑檐/悬挑**必然**命中，所以只是信息，
@@ -31,7 +31,7 @@
 
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import pkg from 'canvas';
 const { createCanvas, Image } = pkg;
 
@@ -335,7 +335,7 @@ function illegalClusters(grid, illegalStates) {
  *   writeFiles  false 时只算不落盘（测试用）
  */
 export function selfcheck(grid, opts = {}) {
-  const outDir = opts.outDir ?? join(process.cwd(), 'out', 'selfcheck');
+  const outDir = resolve(opts.outDir ?? join(process.cwd(), 'out', 'selfcheck'));
   const base = opts.basename ?? 'build';
   const views = opts.views ?? DEFAULT_VIEWS;
   const errors = [];
@@ -512,7 +512,7 @@ function clusterLines(cls, indent = '      ') {
 }
 
 /**
- * 人类/agent 可读的回执：完整给出统计、异常簇与图路径。
+ * 人类/agent 可读的回执：完整给出统计、异常簇与出图概况，不打印文件路径（路径见 JSON / manifest）。
  */
 export function formatReceipt(r) {
   const L = [];
@@ -553,10 +553,10 @@ export function formatReceipt(r) {
   }
   L.push(`  出图（${r.images.length} 视角，均确定性）：`);
   for (const im of r.images) {
-    L.push(`      ${im.view.padEnd(6)} ${im.path}  ${(im.bytes / 1024).toFixed(0)}KB  sha ${im.sha256}  覆盖 ${(im.coverage * 100).toFixed(1)}%`);
+    L.push(`      ${im.view.padEnd(6)} ${(im.bytes / 1024).toFixed(0)}KB  sha ${im.sha256}  覆盖 ${(im.coverage * 100).toFixed(1)}%`);
   }
-  L.push(`  ASCII：${r.asciiPath}`);
-  L.push(`  平面图：${r.planPath}`);
+  L.push('  ASCII 侧影：已生成');
+  L.push('  平面图：已生成');
   return L.join('\n');
 }
 

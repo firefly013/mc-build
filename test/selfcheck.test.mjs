@@ -19,7 +19,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pkg from 'canvas';
 const { createCanvas, Image } = pkg;
@@ -79,6 +79,7 @@ eq(r1.images.length, 6, '默认出 6 个视角（3/4 等距 + 四面正立面 + 
 eq(JSON.stringify(r1.images.map((i) => i.view)), JSON.stringify(['main', 'south', 'east', 'north', 'west', 'top']), '视角顺序：3/4 在前，然后四面立面，最后平面');
 
 for (const im of r1.images) {
+  ok(isAbsolute(im.path), `${im.view} 的 PNG 路径是绝对路径`);
   ok(existsSync(im.path), `${im.view} 的 PNG 真的落盘了`);
   ok(statSync(im.path).size > 4000, `${im.view} 的 PNG 不是空文件（${statSync(im.path).size} B）`);
   ok(im.deterministic, `${im.view} 两次渲染 sha256 一致`);
@@ -108,6 +109,16 @@ ok(r1.ascii.includes('# legend:'), 'ASCII 有图例');
 ok(r1.asciiPlan.includes('# plan (top view)'), '俯视平面图存在');
 ok(r1.ascii.split('\n').length > 6, 'ASCII 有多行');
 ok(existsSync(r1.asciiPath) && existsSync(r1.planPath), 'ASCII 两个文件都落盘了');
+ok(isAbsolute(r1.asciiPath) && isAbsolute(r1.planPath), 'ASCII 路径是绝对路径');
+
+// 相对 outDir 也应返回绝对路径（不落盘，只查返回值）
+{
+  const relDir = 'relative-selfcheck-out';
+  const r = selfcheck(g1, { outDir: relDir, basename: 'rel', writeFiles: false, dataVersion: 3839, views: ['main'] });
+  ok(r.outDir === resolve(relDir), `outDir 解析为绝对路径（${r.outDir}）`);
+  ok(isAbsolute(r.images[0].path) && r.images[0].path.startsWith(r.outDir), '相对 outDir 下 PNG 路径仍为绝对路径');
+  ok(isAbsolute(r.asciiPath) && isAbsolute(r.planPath), '相对 outDir 下 ASCII 路径仍为绝对路径');
+}
 
 // 覆盖率工具本身：空 grid 的覆盖率必须是 0（否则"差值法"就是错的）
 {
@@ -235,6 +246,16 @@ ok(existsSync(r1.asciiPath) && existsSync(r1.planPath), 'ASCII 两个文件都�
   ok(/楼梯：\d+ 格下方无支撑/.test(txt) && /外沿 \d+/.test(txt) && /内部 \d+/.test(txt),
     '回执把楼梯拆成"外沿（正常）/ 内部（缺承重层）"两档');
   ok(/判据=同级四邻/.test(txt), '回执里明写判据，调用方能预测分类');
+  // 人类可读回执不打印文件路径（路径只出现在结构化 JSON / manifest 里）
+  ok(!txt.includes(OUT), '回执不含输出目录路径');
+  ok(!txt.includes(r.images[0].path), '回执不含 PNG 完整路径');
+  ok(!txt.includes(r.asciiPath) && !txt.includes(r.planPath), '回执不含 ASCII / 平面图路径');
+  ok(!/\.png\b/.test(txt), '回执不含 .png 文件名');
+  ok(!/(?:^|\s)\/\S+/.test(txt), '回执不含绝对路径');
+  ok(/ASCII/.test(txt) && /平面图/.test(txt) && /已生成/.test(txt), '回执仍标明 ASCII 侧影与平面图已生成');
+  for (const im of r.images) {
+    ok(txt.includes(im.view) && txt.includes(im.sha256), `回执保留视角 ${im.view} 与哈希`);
+  }
 }
 
 /* ---------------- 5. 视角接口本身 ---------------- */

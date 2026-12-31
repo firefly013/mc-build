@@ -1,18 +1,17 @@
 #!/usr/bin/env node
 /** 告示牌文字（D28）：方块实体 .schem 往返、pasteSchem 搬运与旋转。 */
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { runJsScript } from '../src/jsrun.mjs';
 import { readSchem, writeSchem } from '../src/schem.mjs';
 import { VoxelBuilder } from '../src/voxelbuilder.mjs';
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const FIX = join(HERE, 'fixtures');
+const FIX = mkdtempSync(join(tmpdir(), 'mc-build-signs-'));
+process.on('exit', () => rmSync(FIX, { recursive: true, force: true }));
 const DV = 3839;
-mkdirSync(FIX, { recursive: true });
 
 let passed = 0;
 const failures = [];

@@ -284,6 +284,7 @@ export function planPlacement(grid, options = {}) {
       entities: entityCells.length,
       commands: commands.length,
       maxCommandLength: commands.reduce((max, command) => Math.max(max, command.text.length), 0),
+      maxCommandChars: MAX_COMMAND_CHARS,
       tooLong: tooLong.length,
     },
     commands,

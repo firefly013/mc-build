@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 
 import { createGrid, set as setBlock } from '../src/ir.mjs';
-import { planPlacement } from '../src/emit.mjs';
+import { MAX_COMMAND_CHARS, planPlacement } from '../src/emit.mjs';
 import { runJsScript } from '../src/jsrun.mjs';
 import { TAG } from '../src/schem.mjs';
 
@@ -101,6 +101,13 @@ test('超过 max-fill 时拆分，每块都不超限', () => {
     assert.ok(command.text.includes('minecraft:stone '), command.text);
   }
   assert.equal(applyCommands(plan.commands).size, 9 * 9 * 9);
+});
+
+test('stats 声明命令字符上限 maxCommandChars（原版 256）', () => {
+  const grid = runJsScript("builder.set(0, 0, 0, 'stone');", { source: 'test' });
+  const plan = planPlacement(grid);
+  assert.equal(plan.stats.maxCommandChars, MAX_COMMAND_CHARS);
+  assert.equal(plan.stats.maxCommandChars, 256);
 });
 
 test('命令超过 256 字符：标出来，ok=false', () => {

@@ -25,8 +25,8 @@ import { TUTORIAL_HELP, listTutorialChapters, renderCommandHelp, renderTutorial 
 const USAGE = `mc-build —— LLM 写的脚本 → 标准建筑文件（.schem）
 
 用法：
-  mc-build build   <script.js>  -o <out.schem> [--mc VERSION] [--format schem|schem2] [--views top,south,east] [--group-report] [--timeout MS] [--json]
-  mc-build preview <in.schem>   -o <out.png>   [--view NAME | --azimuth D --elevation D | --eye x,y,z --target x,y,z] [--crop x0,y0,z0,x1,y1,z1] [--orbit N] [--persp [--fov D]] [--shift-x D --shift-y D] [--ruler [STEP]] [--ascii] [--zoom N] [--json]
+  mc-build build   <script.js>  -o <out.schem> [--mc VERSION] [--format schem|schem2] [--views top,south,east] [--group-report] [--timeout MS] [--json] [--manifest FILE]
+  mc-build preview <in.schem>   -o <out.png>   [--view NAME | --azimuth D --elevation D | --eye x,y,z --target x,y,z] [--crop x0,y0,z0,x1,y1,z1] [--orbit N] [--persp [--fov D]] [--shift-x D --shift-y D] [--ruler [STEP]] [--ascii] [--zoom N] [--json] [--manifest FILE]
   mc-build check   <in.schem>   [--json]
   mc-build assets  <dir>        [--json]
   mc-build emit    <in.schem>   [--origin x,y,z] [--clear-air] [--max-fill N] [--json] [-o FILE]
@@ -42,6 +42,10 @@ const USAGE = `mc-build —— LLM 写的脚本 → 标准建筑文件（.schem�
           --views 覆盖自检出图视角（默认 6 视角；所有场景完整出图）。
           --timeout MS 脚本执行时限（默认 5000；百万格级自建场景按需放宽，超时仍是硬错误）。
           --group-report 额外输出**分组统计**（每组格数/palette/悬空/不连通）与贴图审计。
+          --manifest FILE 把本命令 --json 会输出的同一个结构化 JSON 写到文件（父目录自动创建）；
+                          stdout 仍按是否加 --json 输出。人类可读输出不打印自动生成的图片/ASCII 路径
+                          （build 首行仍回显传入的 -o）；build 的 selfcheck 含 images / asciiPath /
+                          planPath / materials 等结构化字段。
   preview 出等距 PNG。**可以自选任意角度**：
             --view <名字>          用预设（main / south / east / north / west / top / iso-nw …）
             --ruler [STEP]         俯视图叠加坐标标尺（STEP 缺省按尺寸取 50/100）——整城审查用
@@ -58,8 +62,10 @@ const USAGE = `mc-build —— LLM 写的脚本 → 标准建筑文件（.schem�
             --eye x,y,z --target x,y,z  自由相机（世界坐标，按 .schem 的 origin 自动换算）：
                                    站在 eye 看向 target。配合 --persp 时取景窗口固定，
                                    --fov 真正控制构图（不会被自动取景吃掉）；正交下方向即构图。
-            --orbit N              绕一圈渲 N 帧（写 <base>.orbit00.png …），默认仰角 30°
+            --orbit N              绕一圈渲 N 帧（写 <base>.orbit00.png …），默认仰角 30°（可另给 --elevation）
             --ascii                额外打印 ASCII 侧影（给看不了图的调用方兜底）
+            --manifest FILE        把与 --json 相同的结构化 JSON 写到文件（含 shots 的完整 path）；
+                                   人类可读输出不打印自动生成的图片路径
   check   校验 palette 合法性并报统计与异常簇（不逐格罗列）。
   assets  扫描目录下的 .js 构件库与 .schem 成品，输出资产清单
           （构件名称/尺寸/格数/锚点，成品的尺寸/palette；构件库列出依赖）。
@@ -134,6 +140,11 @@ function parseArgs(argv) {
       out.flags.highlight = true;
     } else if (a === '--json') {
       out.flags.json = true;
+    } else if (a === '--manifest') {
+      const v = rest[i + 1];
+      if (v === undefined || v.trim() === '' || v.startsWith('-')) die('--manifest 需要文件路径');
+      out.flags.manifest = v;
+      i++;
     } else if (a === '--origin') {
       out.flags.origin = rest[++i];
     } else if (a === '--clear-air') {
@@ -173,6 +184,10 @@ function parseArgs(argv) {
 function writeOut(path, buf) {
   mkdirSync(dirname(resolve(path)), { recursive: true });
   writeFileSync(path, buf);
+}
+
+function writeJson(path, value) {
+  writeOut(path, JSON.stringify(value, null, 2) + '\n');
 }
 
 /**
@@ -419,15 +434,18 @@ async function cmdBuild(args) {
           images: sc.images,
           asciiPath: sc.asciiPath,
           planPath: sc.planPath,
+          materials: sc.stats.materials,
         }
       : null,
   };
+
+  if (args.flags.manifest != null) writeJson(args.flags.manifest, summary);
 
   if (args.flags.json) {
     process.stdout.write(JSON.stringify(summary, null, 2) + '\n');
   } else {
     process.stdout.write(
-      `OK build → ${summary.out}\n` +
+      `OK build → ${out}\n` +
         `  ${buf.length} 字节 · ${summary.size.x}x${summary.size.y}x${summary.size.z} · ` +
         `${summary.nonAir} 格 · palette ${summary.paletteSize} 项 · ${summary.formatLabel} · DataVersion ${dataVersion}\n` +
         (summary.inferred
@@ -607,7 +625,7 @@ async function cmdPreview(args) {
       writeOut(p, png);
       shots.push({ azimuth, elevation, path: resolve(p), bytes: png.length });
       if (!args.flags.json) {
-        process.stdout.write(`  方位 ${String(azimuth).padStart(6)}° 仰角 ${elevation}° → ${resolve(p)}\n`);
+        process.stdout.write(`  帧 ${i + 1}/${n} · 方位 ${String(azimuth).padStart(6)}° 仰角 ${elevation}°\n`);
       }
     }
     if (!args.flags.json) {
@@ -617,23 +635,23 @@ async function cmdPreview(args) {
     const png = renderPng(grid, { zoom: args.flags.zoom, highlight, persp: args.flags.persp, ...(args.flags.fov == null ? {} : { fov: args.flags.fov }), shiftX: args.flags.shiftX, shiftY: args.flags.shiftY, ruler: args.flags.ruler, crop, eye, target, ...cameraArg(args) });
     writeOut(out, png);
     shots.push({ path: resolve(out), bytes: png.length });
-    if (!args.flags.json) process.stdout.write(`OK preview → ${resolve(out)} (${png.length} 字节)\n`);
+    if (!args.flags.json) process.stdout.write(`OK preview · ${png.length} 字节\n`);
   }
 
-  const asciiText = args.flags.ascii ? renderAscii(grid, cameraArg(args)) : null;
+  // 转盘模式下 --elevation 合法（只调俯仰，不需要 --azimuth）；ASCII 侧影不跟转盘角度走，
+  // 与未给 --elevation 时一致用预设主视角，避免误走成对校验。
+  const asciiText = args.flags.ascii
+    ? renderAscii(grid, args.flags.orbit !== undefined ? {} : cameraArg(args))
+    : null;
   if (asciiText != null && !args.flags.json) process.stdout.write(`${asciiText}\n`);
   if (!out && !args.flags.ascii) {
     die(`preview 需要 -o <out.png> 或 --ascii。可用预设视角：${VIEW_NAMES.join(' / ')}`);
   }
 
+  const payload = { ok: true, out: out ? resolve(out) : null, ascii: !!args.flags.ascii, asciiText, orbit: args.flags.orbit ?? null, shots };
+  if (args.flags.manifest != null) writeJson(args.flags.manifest, payload);
   if (args.flags.json) {
-    process.stdout.write(
-      JSON.stringify(
-        { ok: true, out: out ? resolve(out) : null, ascii: !!args.flags.ascii, asciiText, orbit: args.flags.orbit ?? null, shots },
-        null,
-        2
-      ) + '\n'
-    );
+    process.stdout.write(JSON.stringify(payload, null, 2) + '\n');
   }
   process.exit(0);
 }
@@ -781,7 +799,7 @@ async function cmdEmit(args) {
     ...(maxFill == null ? {} : { maxFill }),
   });
 
-  if (args.flags.out != null) writeOut(args.flags.out, JSON.stringify(plan, null, 2) + '\n');
+  if (args.flags.out != null) writeJson(args.flags.out, plan);
   if (args.flags.json) {
     process.stdout.write(JSON.stringify(plan, null, 2) + '\n');
   } else {
@@ -805,6 +823,10 @@ const rawArgv = process.argv.slice(2);
 const rawVerb = rawArgv[0];
 const rawRest = rawArgv.slice(1);
 const commandNames = new Set(['build', 'preview', 'check', 'assets', 'emit']);
+
+if (rawVerb !== 'build' && rawVerb !== 'preview' && rawRest.includes('--manifest')) {
+  die('--manifest 只支持 build 与 preview');
+}
 
 if (rawVerb === 'tutorial') {
   if (rawRest.includes('--help') || rawRest.includes('-h')) {

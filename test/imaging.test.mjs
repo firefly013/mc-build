@@ -6,9 +6,9 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createCanvas } from 'canvas';
 import minecraftData from 'minecraft-data';
 
@@ -17,12 +17,10 @@ import { decodePng, rasterizeText } from '../src/imaging.mjs';
 import { BLOCK_COLORS } from '../src/blockcolors.mjs';
 import { VoxelBuilder } from '../src/voxelbuilder.mjs';
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const FIX = join(HERE, 'fixtures');
+const FIX = mkdtempSync(join(tmpdir(), 'mc-build-imaging-'));
+process.on('exit', () => rmSync(FIX, { recursive: true, force: true }));
 const DV = 3839;
 const mcData = minecraftData('1.20.6');
-
-mkdirSync(FIX, { recursive: true });
 
 /* ---- PNG 夹具：8×6，上半红、下半蓝、左上 2×2 透明 ---- */
 const cv = createCanvas(8, 6);

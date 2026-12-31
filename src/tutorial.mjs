@@ -270,7 +270,12 @@ importMesh：
 
 输出：
   --json                 输出结构化 JSON；脚本 console 收入 payload，不混进 stdout
+  --manifest FILE        把与 --json 相同的结构化 JSON 写到文件（父目录自动创建），
+                         含 selfcheck.images / selfcheck.asciiPath /
+                         selfcheck.planPath / selfcheck.materials 等字段；
+                         stdout 仍按是否加 --json 输出，两者可同时使用
   不加 --json             输出人类可读 SELFCHECK、图片清单、分组报告
+                         （不打印自动生成的图片/ASCII 路径；首行仍回显传入的 -o）
 
 行为：
   - 空产出直接失败。
@@ -278,10 +283,15 @@ importMesh：
   - .schem 在校验通过后才写出。
   - 默认六视角：main / south / east / north / west / top。
   - 所有场景完整出图，不因体素数量自动删视角或跳过 ASCII。
+  - 人类可读回执只列出视角、大小、哈希与覆盖率，不打印自动生成的图片/ASCII 路径；
+    图片与 ASCII 的完整路径、材料清单（selfcheck.images / selfcheck.asciiPath /
+    selfcheck.planPath / selfcheck.materials）在 --json 或 --manifest 的结构化结果里
+    （编译或校验失败时不写 manifest；--no-selfcheck 时 selfcheck 为 null）。
 
 示例：
   mc-build build house.js -o out/house.schem --mc 1.21.4 --views main,south,top --json
-  mc-build build city.js -o out/city.schem --timeout 30000 --group-report --shots out/city-views`,
+  mc-build build city.js -o out/city.schem --timeout 30000 --group-report --shots out/city-views
+  mc-build build house.js -o out/house.schem --manifest out/house.json`,
   },
   {
     id: 'preview',
@@ -302,7 +312,7 @@ importMesh：
 
 互斥：
   --view 不能与 --azimuth / --elevation / --orbit / --eye / --target 同用。
-  --azimuth 与 --elevation 必须成对。
+  --azimuth 与 --elevation 必须成对；--orbit 例外：只接受 --elevation 调俯仰（默认 30°）。
   --eye 与 --target 必须成对，且不能与视角角度类参数同用。
   --persp 只适用于等轴或自定义角度；立面与俯视预设会报错。
   --shift-x / --shift-y 同样只适用于等轴或自定义角度。
@@ -322,11 +332,16 @@ importMesh：
   --highlight-unconnected 红色高亮与地面不连通的格
   --highlight             高亮 .schem 中 lowConfidence 状态推断格
   --ascii                 输出完整 ASCII 侧影；不按固定行列数降采样
-  --orbit N               环绕渲染 N 帧，2~72；输出 <base>.orbit00.png 等
+  --orbit N               环绕渲染 N 帧，2~72；输出 <base>.orbit00.png 等（可另给 --elevation）
   --json                  输出 JSON；包含 ascii 标志、完整 asciiText 与 shots 清单
+  --manifest FILE         把与 --json 相同的结构化 JSON 写到文件（父目录自动创建），
+                          含 out / asciiText / shots 等字段；shots 保留每张图的完整 path；
+                          stdout 仍按是否加 --json 输出
 
 输出规则：
   - 必须给 -o 或 --ascii，否则用法错误。
+  - 人类可读输出不打印自动生成的图片路径（单图只报字节数，转盘逐帧只报帧号、方位与仰角）；
+    每张图的完整路径在 --json 或 --manifest 里。
   - PNG 保留完整几何；自动取景是等比缩放，不裁掉模型。
   - ASCII 侧影、立面、平面图都保留全部材料符号与图例。
 
@@ -334,7 +349,8 @@ importMesh：
   mc-build preview house.schem -o front.png --view south
   mc-build preview house.schem -o detail.png --crop 0,0,0,6,6,6 --persp --zoom 4 --ruler
   mc-build preview house.schem --view top --ascii
-  mc-build preview house.schem -o orbit.png --orbit 12 --elevation 30`,
+  mc-build preview house.schem -o orbit.png --orbit 12 --elevation 30
+  mc-build preview house.schem -o front.png --view south --manifest out/preview.json`,
   },
   {
     id: 'check',
@@ -404,7 +420,8 @@ importMesh：
 输出：
   commands                 命令数组
   blocks                   方块清单（坐标、状态、实体标记）
-  stats                    格数、状态数、fill/setblock 数、最长命令等
+  stats                    格数、状态数、fill/setblock 数、最长命令 maxCommandLength、
+                           maxCommandChars（原版上限 256）等
   forceload                命令执行器需要的区块范围
   tooLong                  超过 256 字符的命令
 
@@ -446,6 +463,9 @@ importMesh：
   默认 main / south / east / north / west / top。
   PNG 顶部事实栏包含网格、非空气格数、材料数、悬空、楼梯、不连通。
   ASCII 侧影与平面图用于无图调用方。
+  人类可读回执只给视角、体积、哈希与覆盖率，不打印自动生成的图片/ASCII 路径；
+  图片与 ASCII 的完整路径、材料清单（selfcheck.images / selfcheck.asciiPath /
+  selfcheck.planPath / selfcheck.materials）见 --json 或 --manifest 的结构化结果。
 
 地面声明：
   浮空岛、飞廊等作品可用 --ground-seed 声明哪些矩形算地面。
