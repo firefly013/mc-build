@@ -589,6 +589,50 @@ const main = async () => {
       assert.match(validateGrid(g, {}).errors[0].reason, /无法确定目标版本/);
     });
 
+    await check('非原版命名空间先于方块查找：custom:stone / custom:oak_stairs 也报错', () => {
+      const g = createGrid({ x: 2, y: 1, z: 1 });
+      set(g, 0, 0, 0, 'custom:stone');
+      set(g, 1, 0, 0, 'custom:oak_stairs');
+      const r = validateGrid(g, { dataVersion: DV_1_20_1 });
+      assert.equal(r.ok, false);
+      assert.equal(r.errors.length, 2);
+      for (const err of r.errors) {
+        assert.match(err.reason, /非原版命名空间/);
+        assert.ok(!/未知方块/.test(err.reason), err.reason);
+      }
+    });
+
+    await check('正常 minecraft: 命名空间与无属性裸名状态仍通过校验', () => {
+      const g = createGrid({ x: 2, y: 1, z: 1 });
+      set(g, 0, 0, 0, 'minecraft:stone');
+      set(g, 1, 0, 0, 'minecraft:oak_stairs');
+      const r = validateGrid(g, { dataVersion: DV_1_20_1 });
+      assert.equal(r.ok, true, JSON.stringify(r.errors));
+    });
+
+    await check('属性列表内空白（属性名/值/逗号/括号周围）一律报错', () => {
+      const spaced = [
+        'minecraft:oak_stairs[facing = east]',
+        'minecraft:oak_stairs[facing= east]',
+        'minecraft:oak_stairs[facing =east]',
+        'minecraft:oak_stairs[facing=east, half=top]',
+        'minecraft:oak_stairs[facing=east ,half=top]',
+        'minecraft:oak_stairs[ facing=east]',
+        'minecraft:oak_stairs[facing=east ]',
+        'minecraft:oak_stairs [facing=east]',
+      ];
+      for (const state of spaced) {
+        const g = createGrid({ x: 1, y: 1, z: 1 });
+        set(g, 0, 0, 0, state);
+        const r = validateGrid(g, { dataVersion: DV_1_20_1 });
+        assert.equal(r.ok, false, state);
+        assert.match(r.errors[0].reason, /属性列表.*不允许空白/, `${state} => ${r.errors[0].reason}`);
+      }
+      const g = createGrid({ x: 1, y: 1, z: 1 });
+      set(g, 0, 0, 0, 'minecraft:oak_stairs[facing=east,half=top]');
+      assert.equal(validateGrid(g, { dataVersion: DV_1_20_1 }).ok, true);
+    });
+
     await check('writeSchem 默认校验：非法 grid 直接抛 SchemValidationError', () => {
       assert.throws(() => writeSchem(bad, { dataVersion: DV_1_20_1 }), (e) => {
         assert.ok(e instanceof SchemValidationError);

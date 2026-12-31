@@ -287,9 +287,14 @@ function resolveInsideJail(baseDir, request, what, jailDir = baseDir) {
   }
   const target = resolve(baseDir, request);
   if (target !== jailDir && !target.startsWith(jailDir + sep)) {
-    throw new Error(`[${what}] 只能引用牢笼内的文件：${request} 解析到 ${target}，越出 ${jailDir}`);
+    throw new Error(`[${what}] 只能引用牢笼内的文件：${request} 解析为 ${relative(baseDir, target)}，越出牢笼根目录`);
   }
   return target;
+}
+
+/** 错误文案里的宿主绝对路径换回调用方给出的相对路径（只改文案，不改变失败行为）。 */
+function withDisplayPath(text, absPath, shownPath) {
+  return String(text ?? '').split(absPath).join(shownPath);
 }
 
 /** .ts → .js：Node 内置类型剥离（strip 模式用空格占位，**行号/列号保持不变**）。
@@ -348,7 +353,7 @@ function makeUseApi({ context, baseDir, deadline, imports, jailDir = baseDir }) 
     try {
       raw = readFileSync(target, 'utf8');
     } catch {
-      throw new Error(`[use] 找不到文件：${request}（解析为 ${rel}，主脚本目录 ${baseDir}）`);
+      throw new Error(`[use] 找不到文件：${request}（相对主脚本目录解析为 ${rel}）`);
     }
     const remaining = deadline();
     if (remaining <= 0) {
@@ -374,7 +379,8 @@ function makeUseApi({ context, baseDir, deadline, imports, jailDir = baseDir }) 
       const line = lineFromStack(err && err.stack, target);
       const where = line != null ? ` 第 ${line} 行` : '';
       const name = err && err.name ? err.name : 'Error';
-      throw new Error(`[use] 导入的文件执行失败 —— ${rel}${where}: ${name}: ${err && err.message ? err.message : err}`);
+      const detail = withDisplayPath(err && err.message ? err.message : err, target, rel);
+      throw new Error(`[use] 导入的文件执行失败 —— ${rel}${where}: ${name}: ${detail}`);
     } finally {
       stack.pop();
     }
@@ -391,7 +397,7 @@ function makeSchemLoader(baseDir, jailDir = baseDir) {
     try {
       return readSchemFile(target);
     } catch (err) {
-      throw new Error(`[pasteSchem] 读取 ${request} 失败：${err.message}`);
+      throw new Error(`[pasteSchem] 读取 ${request} 失败：${withDisplayPath(err?.message ?? err, target, request)}`);
     }
   };
 }
@@ -406,7 +412,7 @@ function makeImageLoader(baseDir, jailDir = baseDir) {
     try {
       return loadImagePixels(target);
     } catch (err) {
-      throw new Error(`[drawImage] 读取 ${request} 失败：${err.message}`);
+      throw new Error(`[drawImage] 读取 ${request} 失败：${withDisplayPath(err?.message ?? err, target, request)}`);
     }
   };
 }
@@ -421,7 +427,7 @@ function makeMeshLoader(baseDir, jailDir = baseDir) {
     try {
       return loadObjTriangles(target);
     } catch (err) {
-      throw new Error(`[importMesh] 读取 ${request} 失败：${err.message}`);
+      throw new Error(`[importMesh] 读取 ${request} 失败：${withDisplayPath(err?.message ?? err, target, request)}`);
     }
   };
 }
@@ -439,19 +445,20 @@ const isAirType = (type) => {
 const isSemanticAlias = (type) => /[A-Z]/.test(type) && type === type.toUpperCase();
 
 /**
- * `facing=north,half=top` → `facing=north,half=top`（只 trim + 按键排序，**不改写内容**）。
+ * `facing=north,half=top` → `facing=north,half=top`（只按键排序，**不改写内容**）。
  *
  * 刻意不做的事（契约「落空必须出声」）：
  *   - 不校验属性名/值是否合法（那是 L3 的 minecraft-data 校验任务）
  *   - **不做大小写修复**：同类实现 exporter 那套"清洗 + 静默兜底 stone"我们不抄，
  *     写错 `type=top`（应为 `half=top`）就该被校验层硬报错，而不是被我们悄悄改成合法值
- *   - 只排序是为了 palette 稳定去重，不改变语义
+ *   - **不清理空白**：`?facing = east` / `?facing=east, half=top` 里的空白原样交给
+ *     校验层硬报错（Minecraft 状态串不接受空白），这里不静默改写成合法状态
+ *   - 只排序是为了 palette 稳定去重，不改变合法状态的语义
  */
 export function normalizeProperties(properties) {
   if (!properties) return '';
   const parts = String(properties)
     .split(',')
-    .map((p) => p.trim())
     .filter((p) => p !== '');
   parts.sort();
   return parts.join(',');

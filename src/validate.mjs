@@ -8,8 +8,8 @@
  * 为什么要自己校验：`nucleation` 与 `mcschematic` 都不校验，非法状态会被静默写进文件。
  * 这里补的正是那个洞——非法必须报错，不许静默通过。
  *
- * 语法非法、方块不存在、属性名不存在、属性取值不在枚举内、目标版本没有方块状态……
- * 全部是 error，不是 warning。
+ * 语法非法（含属性列表内空白）、非原版命名空间、方块不存在、属性名不存在、
+ * 属性取值不在枚举内、目标版本没有方块状态……全部是 error，不是 warning。
  *
  * owner: io-smith（本文件由 format-libs 按 task-9 交付）
  */
@@ -78,12 +78,16 @@ export function parseState(state) {
 
   const bracket = s.indexOf('[');
   const head = bracket === -1 ? s : s.slice(0, bracket);
+  if (bracket !== -1 && /\s/.test(head)) {
+    return { ok: false, reason: `属性列表括号周围不允许空白（"${s}"）` };
+  }
 
   let propText = null;
   if (bracket !== -1) {
     if (!s.endsWith(']')) return { ok: false, reason: `缺少结尾的 "]"（"${s}"）` };
     propText = s.slice(bracket + 1, s.length - 1);
     if (propText.length === 0) return { ok: false, reason: '"[]" 里没有属性；无属性方块请写裸名' };
+    if (/\s/.test(propText)) return { ok: false, reason: `属性列表内不允许空白（"${s}"）` };
   }
 
   const colon = head.indexOf(':');
@@ -129,13 +133,13 @@ export function validateState(state, { version, mcData }) {
   if (!parsed.ok) return `状态串语法非法：${parsed.reason}`;
   const { namespace, name, properties } = parsed;
 
-  const block = mcData.blocksByName[name];
-  if (!block) {
-    if (namespace !== 'minecraft') {
-      return `非原版命名空间 "${namespace}"（minecraft-data 只收录原版方块，目标版本 ${version}）`;
-    }
-    return `未知方块 "${name}"（${version} 中不存在）`;
+  // 命名空间独立校验：先于方块名查找，避免 custom:stone 借原版同名方块绕过。
+  if (namespace !== 'minecraft') {
+    return `非原版命名空间 "${namespace}"（minecraft-data 只收录原版方块，目标版本 ${version}）`;
   }
+
+  const block = mcData.blocksByName[name];
+  if (!block) return `未知方块 "${name}"（${version} 中不存在）`;
 
   if (properties.length === 0) return null;
 

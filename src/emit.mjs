@@ -7,17 +7,29 @@
  *
  * 三条硬约束：
  *   · 原版聊天包最长 256 字符：超长命令单独标出来，绝不静默截断；
- *   · 不做"看起来差不多"的替换：状态串原样写进命令；
+ *   · 不做"看起来差不多"的替换：命令文本与结构化 state 都保持蓝图原始状态串
+ *     （可能只声明了部分属性，不把默认属性写进命令或 state）；属性列表内的空白
+ *     会按去空白规范化（校验层拒绝含空白的属性；这里兜底外部未校验 .schem，
+ *     保证命令不产出带空格的无效状态）；
  *   · 只从体素推导，不读生成脚本（与 L2 同一条规矩）。
  *
- * 命令是对象 `{text, state, region}`：text 原样发送；state/region 是下游世界校验的
- * 结构化依据——消费者永远不再解析命令文本。region 对非空气体素恰好分区一次（测试证明）。
+ * 命令是对象 `{text, state, region}`：text 与 state 都是原始状态串；state/region 是下游世界校验的
+ * 结构化依据——消费者永远不再解析命令文本。下游只拿 state 里声明的属性做子集比较
+ * （游戏自动计算的楼梯 shape、栅栏/红石连接、树叶 distance 等不是硬目标）。
+ * region 对非空气体素恰好分区一次（测试证明）。
+ *
+ * 方块清单每项 `{x, y, z, state, fullState, entity?}`：state 是原始状态串
+ * （属性列表内空白已去除）；`--clear-air` 时所有空气变体统一为 `minecraft:air`；
+ * fullState 是 completeStateString 补全后的规范完整状态（供快照/变化检测），
+ * 依赖 `grid.dataVersion` 对应的 minecraft-data；版本缺失/不认识，或状态未知/非法/
+ * 命名空间非 minecraft 时 fullState 与 state 相同。
  *
  * 合并是**贪心长方体**：先沿 +x 拉长，再沿 +z 拉宽，最后沿 +y 拔高。
  * 一片同料地面因此是一条 `/fill`，而不是几千条 `/setblock`。
  */
 
-import { TAG } from './schem.mjs';
+import { TAG, completeStateString } from './schem.mjs';
+import { blocksByNameOf } from './validate.mjs';
 
 /** 原版 `ServerboundChatPacket` 的字符串上限。 */
 export const MAX_COMMAND_CHARS = 256;
@@ -25,6 +37,19 @@ export const MAX_COMMAND_CHARS = 256;
 export const MAX_FILL_BLOCKS = 32768;
 
 const AIR_STATES = new Set(['minecraft:air', 'air', 'minecraft:cave_air', 'minecraft:void_air', 'cave_air', 'void_air']);
+
+/**
+ * 去掉状态串属性列表内（含括号两侧）的空白：外部未校验 .schem 可能写出
+ * `oak_stairs[facing = east]`，而命令里的状态不能带空格。属性名与取值本身
+ * 不含空白，去掉不影响语义，并让仅空白不同的写法归入同一分组。
+ */
+function normalizeStateWhitespace(state) {
+  if (typeof state !== 'string') return state;
+  const open = state.indexOf('[');
+  if (open === -1) return state;
+  const head = state.slice(0, open).trim();
+  return `${head}[${state.slice(open + 1).replace(/\s+/g, '')}`;
+}
 
 const index = (x, y, z, W, L) => x + z * W + y * W * L;
 
@@ -179,6 +204,16 @@ export function planPlacement(grid, options = {}) {
     entities.set(index(entity.x, entity.y, entity.z, W, L), entity);
   }
 
+  const blocksByName = blocksByNameOf(grid.dataVersion)?.blocksByName ?? null;
+  const completeCache = new Map();
+  /** 原始状态串 → 完整规范状态；缓存保证同一 palette 条目只算一次。 */
+  const complete = (state) => {
+    if (completeCache.has(state)) return completeCache.get(state);
+    const completed = completeStateString(state, blocksByName);
+    completeCache.set(state, completed);
+    return completed;
+  };
+
   const groups = new Map();
   const blocks = [];
   const entityCells = [];
@@ -190,7 +225,11 @@ export function planPlacement(grid, options = {}) {
     for (let z = 0; z < L; z++) {
       for (let x = 0; x < W; x++) {
         const i = index(x, y, z, W, L);
-        const state = grid.palette[grid.data[i]] ?? 'minecraft:air';
+        const paletteState = normalizeStateWhitespace(grid.palette[grid.data[i]] ?? 'minecraft:air');
+        const isAirState = AIR_STATES.has(paletteState);
+        // --clear-air：所有空气变体统一按 minecraft:air 进入方块清单、命令、分组与状态统计。
+        const state = isAirState && clearAir ? 'minecraft:air' : paletteState;
+        const fullState = complete(state);
         const entity = entities.get(i);
         const wx = x + origin.x;
         const wy = y + origin.y;
@@ -200,18 +239,18 @@ export function planPlacement(grid, options = {}) {
           nonAir += 1;
           states.add(state);
           entityCells.push({ x: wx, y: wy, z: wz, state, nbt: entity.nbt });
-          blocks.push({ x: wx, y: wy, z: wz, state, entity: entity.id });
+          blocks.push({ x: wx, y: wy, z: wz, state, fullState, entity: entity.id });
           continue;
         }
-        if (AIR_STATES.has(state)) {
+        if (isAirState) {
           air += 1;
-          if (clearAir) blocks.push({ x: wx, y: wy, z: wz, state: 'minecraft:air' });
           if (!clearAir) continue;
-          states.add('minecraft:air');
+          states.add(state);
+          blocks.push({ x: wx, y: wy, z: wz, state, fullState });
         } else {
           nonAir += 1;
           states.add(state);
-          blocks.push({ x: wx, y: wy, z: wz, state });
+          blocks.push({ x: wx, y: wy, z: wz, state, fullState });
         }
         let bucket = groups.get(state);
         if (bucket == null) {
@@ -223,6 +262,7 @@ export function planPlacement(grid, options = {}) {
     }
   }
 
+  /** 命令按原始状态串分组：文本不同的状态不合并。 */
   /** @type {{x1:number,y1:number,z1:number,x2:number,y2:number,z2:number,state:string}[]} */
   const boxes = [];
   for (const [state, open] of groups) {

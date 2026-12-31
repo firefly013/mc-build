@@ -15,7 +15,7 @@
  *   src/validate.mjs     validateGrid(grid, opts) -> { ok, errors }
  *   src/render.mjs       renderPng(grid, opts) -> Buffer ; renderAscii(grid, opts) -> string
  *
- * 退出码：0 成功；1 编译/校验/施工失败；2 用法错误。
+ * 退出码：0 成功（emit 生成计划即成功，即使 ok=false）；1 编译/校验/读写/自检失败；2 用法错误。
  */
 
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -45,7 +45,9 @@ const USAGE = `mc-build —— LLM 写的脚本 → 标准建筑文件（.schem�
           --manifest FILE 把本命令 --json 会输出的同一个结构化 JSON 写到文件（父目录自动创建）；
                           stdout 仍按是否加 --json 输出。人类可读输出不打印自动生成的图片/ASCII 路径
                           （build 首行仍回显传入的 -o）；build 的 selfcheck 含 images / asciiPath /
-                          planPath / materials 等结构化字段。
+                          planPath / materials 等结构化字段。写失败（如目标已是目录）以退出码 1 报错，
+                          已写出的产物不回滚。
+          自检包抛错时以退出码 1 结束（.schem 已写出），不写 manifest、不输出成功回执或 JSON。
   preview 出等距 PNG。**可以自选任意角度**：
             --view <名字>          用预设（main / south / east / north / west / top / iso-nw …）
             --ruler [STEP]         俯视图叠加坐标标尺（STEP 缺省按尺寸取 50/100）——整城审查用
@@ -65,7 +67,8 @@ const USAGE = `mc-build —— LLM 写的脚本 → 标准建筑文件（.schem�
             --orbit N              绕一圈渲 N 帧（写 <base>.orbit00.png …），默认仰角 30°（可另给 --elevation）
             --ascii                额外打印 ASCII 侧影（给看不了图的调用方兜底）
             --manifest FILE        把与 --json 相同的结构化 JSON 写到文件（含 shots 的完整 path）；
-                                   人类可读输出不打印自动生成的图片路径
+                                   人类可读输出不打印自动生成的图片路径；写失败以退出码 1 报错，
+                                   已写出的产物不回滚
   check   校验 palette 合法性并报统计与异常簇（不逐格罗列）。
   assets  扫描目录下的 .js 构件库与 .schem 成品，输出资产清单
           （构件名称/尺寸/格数/锚点，成品的尺寸/palette；构件库列出依赖）。
@@ -74,7 +77,8 @@ const USAGE = `mc-build —— LLM 写的脚本 → 标准建筑文件（.schem�
           --origin x,y,z   局部 (0,0,0) 放在世界的哪个坐标（默认用文件里的 origin）
           --clear-air      空气也写（清场）；默认只写非空气方块
           --max-fill N     单条 /fill 的方块上限（默认 32768，原版硬限制）
-          命令超过 256 字符时退出码为 1，并在 tooLong 里列出，不静默截断。
+          命令超过 256 字符时不静默截断：仍生成计划并以退出码 0 结束，
+          由计划内的 ok / tooLong / stats.maxCommandChars 表达不可执行性。
 
   本工具**不做施工**：产出 .schem 即终点，导入游戏交给玩家
   （Baritone / Schematica / Litematica / WorldEdit 均可加载 Sponge v3）。
@@ -84,7 +88,7 @@ const USAGE = `mc-build —— LLM 写的脚本 → 标准建筑文件（.schem�
     分布最熟，写出来的脚本能直接跑；换一套自造语法等于凭空增加出错面。
   · **不静默兜底**：同类实现把认不出的方块名悄悄换成 stone，错字永远暴露不了。我们硬报错。
 
-退出码：0 成功 · 1 编译/校验失败 · 2 用法错误
+退出码：0 成功（emit 生成计划即成功，即使 ok=false） · 1 编译/校验/读写/自检失败 · 2 用法错误
 `;
 
 function die(msg, code = 2) {
@@ -190,6 +194,50 @@ function writeJson(path, value) {
   writeOut(path, JSON.stringify(value, null, 2) + '\n');
 }
 
+/** 把错误文本里的绝对路径换回调用方给出的路径（pairs 按长路径在前的顺序替换），不泄漏宿主目录。 */
+function withUserPath(text, pairs) {
+  let out = String(text ?? '');
+  for (const [absPath, rawPath] of pairs) out = out.split(absPath).join(rawPath);
+  return out;
+}
+
+/** 写文件失败：单行错误、回显调用方路径、退出 1，不抛未捕获堆栈。 */
+function writeFailed(label, path, e) {
+  const abs = resolve(path);
+  const reason = withUserPath(e?.message ?? e, [
+    [abs, path],
+    [dirname(abs), dirname(path)],
+  ]);
+  process.stderr.write(`mc-build: 无法写 ${label}${path}：${reason}\n`);
+  process.exit(1);
+}
+
+/** build / preview 写 --manifest：失败时给明确错误并以退出码 1 结束，不抛未捕获堆栈。 */
+function writeManifest(path, value) {
+  try {
+    writeJson(path, value);
+  } catch (e) {
+    writeFailed('--manifest ', path, e);
+  }
+}
+
+/** CLI 产物写入（build -o / preview -o / emit -o）：与 --manifest 同样的友好错误。 */
+function writeOutOrDie(path, buf) {
+  try {
+    writeOut(path, buf);
+  } catch (e) {
+    writeFailed('', path, e);
+  }
+}
+
+function writeJsonOrDie(path, value) {
+  try {
+    writeJson(path, value);
+  } catch (e) {
+    writeFailed('', path, e);
+  }
+}
+
 /**
  * 目标版本。契约铁律 6 要求 DataVersion 显式，所以这里不依赖任何库的默认值。
  *
@@ -250,19 +298,33 @@ async function cmdBuild(args) {
   }
   const isV2 = format === 'schem2' || format === 'v2';
 
+  // 浮空作品（浮岛/飞廊）：--ground-seed x0,y0,z0,x1,y1,z1 声明"这些块算地面"，可重复。
+  // 参数解析/校验必须在自检之外完成：非法输入按用法错误退出 2，不落成"自检包出错"。
+  let groundSeeds = null;
+  if (args.flags.groundSeed != null) {
+    groundSeeds = [].concat(args.flags.groundSeed).map((v) => {
+      const n = String(v).split(',').map(Number);
+      if (n.length !== 6 || n.some((x) => !Number.isFinite(x))) {
+        die(`--ground-seed 需要 6 个数字 x0,y0,z0,x1,y1,z1，收到 ${v}`);
+      }
+      return { x0: n[0], y0: n[1], z0: n[2], x1: n[3], y1: n[4], z1: n[5] };
+    });
+  }
+
   let grid;
+  const resolvedSrc = resolve(src);
   try {
     // [D25] 路径【相对主脚本所在目录】解析（写脚本时最直觉），牢笼根 = 项目根（CLI 运行目录）：
     // scenes/ 下的脚本既能 use('./lib.js'，也能 use('../assets/x.js'），但不许越出项目根。
     grid = runJsScript(text, {
       dataVersion,
-      source: resolve(src),
+      source: resolvedSrc,
       importBase: process.cwd(),
-      scriptDir: dirname(resolve(src)),
+      scriptDir: dirname(resolvedSrc),
       timeoutMs: args.flags.timeoutMs,
     });
   } catch (e) {
-    process.stderr.write(`mc-build: 编译失败：${e.message}\n`);
+    process.stderr.write(`mc-build: 编译失败：${withUserPath(e?.message ?? e, [[resolvedSrc, src]])}\n`);
     process.exit(1);
   }
 
@@ -337,7 +399,7 @@ async function cmdBuild(args) {
     process.stderr.write(`mc-build: 写 ${isV2 ? 'Sponge v2' : 'Sponge v3'} .schem 失败：${e.message}\n`);
     process.exit(1);
   }
-  writeOut(out, buf);
+  writeOutOrDie(out, buf);
 
   // ---- 自检包：默认开启 -------------------------------------------------------
   // 这是我们相对于先行者的**唯一**差异化——让模型看得见自己盖了什么。
@@ -347,7 +409,8 @@ async function cmdBuild(args) {
   let sc = null;
   if (!args.flags.noSelfcheck) {
     const { selfcheck } = await import('./selfcheck.mjs');
-    const shotsDir = args.flags.shots ?? resolve(dirname(out) || '.');
+    const shotsArg = args.flags.shots ?? (dirname(out) || '.');
+    const shotsDir = resolve(shotsArg);
     const views = args.flags.views
       ? String(args.flags.views).split(',').map((s) => s.trim()).filter(Boolean)
       : undefined;
@@ -359,21 +422,13 @@ async function cmdBuild(args) {
         views,
         ruler: args.flags.groupReport ? true : args.flags.ruler,
         legalOverhangs: new Set(grid.stats?.legalOverhangs ?? []),
-        // 浮空作品（浮岛/飞廊）：--ground-seed=x0,y0,z0,x1,y1,z1 声明"这些块算地面"，可重复
-        groundSeeds: (args.flags.groundSeed
-          ? [].concat(args.flags.groundSeed).map((v) => {
-              const n = String(v).split(',').map(Number);
-              if (n.length !== 6 || n.some(Number.isNaN)) {
-                throw new Error(`--ground-seed 需要 6 个数字 x0,y0,z0,x1,y1,z1，收到 ${v}`);
-              }
-              return { x0: n[0], y0: n[1], z0: n[2], x1: n[3], y1: n[4], z1: n[5] };
-            })
-          : null),
+        groundSeeds,
         // 吊挂方向校验（chain 只认上方支撑）。--no-hanging-support 关掉
         hangingSupport: args.flags.hangingSupport !== false,
       });
     } catch (e) {
-      process.stderr.write(`mc-build: ⚠ 自检包出错（.schem 已写出）：${e.message}\n`);
+      process.stderr.write(`mc-build: 自检包出错（.schem 已写出）：${withUserPath(e?.message ?? e, [[shotsDir, shotsArg]])}\n`);
+      process.exit(1);
     }
   }
 
@@ -439,7 +494,7 @@ async function cmdBuild(args) {
       : null,
   };
 
-  if (args.flags.manifest != null) writeJson(args.flags.manifest, summary);
+  if (args.flags.manifest != null) writeManifest(args.flags.manifest, summary);
 
   if (args.flags.json) {
     process.stdout.write(JSON.stringify(summary, null, 2) + '\n');
@@ -622,7 +677,7 @@ async function cmdPreview(args) {
       const azimuth = Math.round(((360 / n) * i) * 100) / 100;
       const png = renderPng(grid, { zoom: args.flags.zoom, highlight, persp: args.flags.persp, ...(args.flags.fov == null ? {} : { fov: args.flags.fov }), shiftX: args.flags.shiftX, shiftY: args.flags.shiftY, eye, target, crop, view: { azimuth, elevation } });
       const p = `${base}.orbit${String(i).padStart(2, '0')}.png`;
-      writeOut(p, png);
+      writeOutOrDie(p, png);
       shots.push({ azimuth, elevation, path: resolve(p), bytes: png.length });
       if (!args.flags.json) {
         process.stdout.write(`  帧 ${i + 1}/${n} · 方位 ${String(azimuth).padStart(6)}° 仰角 ${elevation}°\n`);
@@ -633,7 +688,7 @@ async function cmdPreview(args) {
     }
   } else if (out) {
     const png = renderPng(grid, { zoom: args.flags.zoom, highlight, persp: args.flags.persp, ...(args.flags.fov == null ? {} : { fov: args.flags.fov }), shiftX: args.flags.shiftX, shiftY: args.flags.shiftY, ruler: args.flags.ruler, crop, eye, target, ...cameraArg(args) });
-    writeOut(out, png);
+    writeOutOrDie(out, png);
     shots.push({ path: resolve(out), bytes: png.length });
     if (!args.flags.json) process.stdout.write(`OK preview · ${png.length} 字节\n`);
   }
@@ -649,7 +704,7 @@ async function cmdPreview(args) {
   }
 
   const payload = { ok: true, out: out ? resolve(out) : null, ascii: !!args.flags.ascii, asciiText, orbit: args.flags.orbit ?? null, shots };
-  if (args.flags.manifest != null) writeJson(args.flags.manifest, payload);
+  if (args.flags.manifest != null) writeManifest(args.flags.manifest, payload);
   if (args.flags.json) {
     process.stdout.write(JSON.stringify(payload, null, 2) + '\n');
   }
@@ -705,13 +760,32 @@ async function cmdCheck(args) {
 async function cmdAssets(args) {
   const dirArg = args.positional[0];
   if (!dirArg) die('assets 需要 <dir>（扫描目录下的 .js 构件库与 .schem 成品）');
-  const { readdirSync, existsSync } = await import('node:fs');
+  const { readdirSync, statSync } = await import('node:fs');
   const { join } = await import('node:path');
   const { runJsScript } = await import('./jsrun.mjs');
   const { readSchemFile } = await import('./schem.mjs');
   const dir = resolve(dirArg);
-  if (!existsSync(dir)) die(`目录不存在：${dir}`);
-  const files = readdirSync(dir).filter((f) => /\.(js|ts|schem)$/i.test(f) && !/\.test\./i.test(f)).sort();
+  // 目标错误（不存在 / 不是目录 / 读取失败）统一单行 stderr + 退出 1；--json 同样走这条，
+  // 不输出半成品 JSON，也不泄漏宿主绝对路径或堆栈。
+  const failTarget = (message) => {
+    process.stderr.write(`mc-build: ${message}\n`);
+    process.exit(1);
+  };
+  const readReason = (e) => withUserPath(e?.message ?? e, [[dir, dirArg]]);
+  let stats;
+  try {
+    stats = statSync(dir);
+  } catch (e) {
+    if (e?.code === 'ENOENT') failTarget(`目录不存在：${dirArg}`);
+    failTarget(`assets 无法读取目录 ${dirArg}：${readReason(e)}`);
+  }
+  if (!stats.isDirectory()) failTarget(`assets 需要目录：${dirArg}（不是目录）`);
+  let files;
+  try {
+    files = readdirSync(dir).filter((f) => /\.(js|ts|schem)$/i.test(f) && !/\.test\./i.test(f)).sort();
+  } catch (e) {
+    failTarget(`assets 无法读取目录 ${dirArg}：${readReason(e)}`);
+  }
   const items = [];
   for (const f of files) {
     const abs = join(dir, f);
@@ -722,7 +796,12 @@ async function cmdAssets(args) {
         for (let i = 0; i < grid.data.length; i++) if (grid.data[i] !== 0) nonAir++;
         items.push({ kind: 'schem', name: f.replace(/\.schem$/i, ''), file: f, size: grid.size, blocks: nonAir, paletteSize: grid.palette.length });
       } catch (e) {
-        items.push({ kind: 'schem', name: f, file: f, error: e.message });
+        items.push({
+          kind: 'schem',
+          name: f,
+          file: f,
+          error: withUserPath(e?.message ?? e, [[abs, f], [dir, dirArg]]),
+        });
       }
       continue;
     }
@@ -740,7 +819,7 @@ async function cmdAssets(args) {
         paletteSize: g.palette.length,
       });
     } catch (e) {
-      items.push({ kind: 'lib', name: f, file: f, error: e.message });
+      items.push({ kind: 'lib', name: f, file: f, error: withUserPath(e?.message ?? e, [[dir, dirArg]]) });
     }
   }
   if (args.flags.json) {
@@ -749,7 +828,7 @@ async function cmdAssets(args) {
   }
   const totalComponents = items.reduce((n, it) => n + (it.components?.length ?? 0), 0);
   const totalSchematics = items.filter((it) => it.kind === 'schem').length;
-  process.stdout.write(`资产清单：${dir}\n  ${items.length} 个文件 · ${totalComponents} 个构件 · ${totalSchematics} 个 .schem 成品\n\n`);
+  process.stdout.write(`资产清单：${dirArg}\n  ${items.length} 个文件 · ${totalComponents} 个构件 · ${totalSchematics} 个 .schem 成品\n\n`);
   for (const it of items) {
     if (it.error) {
       process.stdout.write(`  ✖ ${it.kind === 'lib' ? '库  ' : '成品'} ${it.file}: ${it.error}\n`);
@@ -799,7 +878,7 @@ async function cmdEmit(args) {
     ...(maxFill == null ? {} : { maxFill }),
   });
 
-  if (args.flags.out != null) writeJson(args.flags.out, plan);
+  if (args.flags.out != null) writeJsonOrDie(args.flags.out, plan);
   if (args.flags.json) {
     process.stdout.write(JSON.stringify(plan, null, 2) + '\n');
   } else {
@@ -816,7 +895,8 @@ async function cmdEmit(args) {
     );
     for (const command of plan.commands) process.stdout.write(`  ${command.text}\n`);
   }
-  process.exit(plan.ok ? 0 : 1);
+  // 计划对象已成功生成即退出 0：超长命令的不可执行性由计划内的 ok / tooLong / stats.maxCommandChars 表达。
+  process.exit(0);
 }
 
 const rawArgv = process.argv.slice(2);

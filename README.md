@@ -280,7 +280,11 @@ SELFCHECK OK  19x13x19 · origin -2,0,-2
 
 ## CLI 参考
 
-脚本 console、诊断、校验错误、自检异常簇、分组报告和施工计划都完整输出，不设条数或字符上限。ASCII 按自然尺寸生成；协议与资源超限明确失败，不截断后继续。
+脚本 console、诊断、校验错误、自检异常簇、分组报告和施工计划都完整输出，不设条数或字符上限。ASCII 按自然尺寸生成；资源或格式超限明确失败，不截断后继续；施工命令超过 256 字符同样不截断，退出码仍为 0，不可执行性由计划内字段表达（见 `emit`）。
+
+退出码：`0` 成功（`emit` 成功生成计划即为 0，即使计划内 `ok` 为 `false`、`tooLong` 非空）；`1` 编译、校验、读写失败或自检包出错（含 `assets` 目标不存在/不是目录/不可读、`-o/--out` 与 `--manifest` 写入失败）；`2` 用法错误（含 `--ground-seed` 不是 6 个数字 `x0,y0,z0,x1,y1,z1`）。
+
+路径相关错误回显调用方传入的相对路径或参数，不泄漏宿主绝对路径；回显本身不改变错误语义与退出码。编译失败回显脚本路径；`use()` 找不到文件或越界、`pasteSchem` / `drawImage` / `importMesh` 读取失败回显传入的相对路径；`assets` 人类可读首行回显传入的目录参数，其 `.schem` 读取失败与库导入失败的错误也回显传入的相对路径（JSON 结构与语义不变）；自检包错误与 `--manifest` 写入失败（含父目录创建失败）回显传入的 `--shots` / `--manifest` 路径；`-o/--out` 写入失败回显传入的路径（`--orbit` 回显由其派生的帧路径）；`--ground-seed` 非法回显收到的参数值。`assets` 目标不存在/不是目录/不可读、`-o/--out` 与 `--manifest` 写入失败均单行输出到 stderr（如 `mc-build: assets 需要目录：<dir>（不是目录）`；`--json` 下同样如此，不输出半成品 JSON），退出 1，不打印堆栈。
 
 完整官方级教程已经内置到命令行，不依赖外部文档：
 
@@ -316,10 +320,17 @@ mc-build emit    <in.schem>   [--origin x,y,z] [--clear-air] [--max-fill N] [--j
 | `--timeout MS` | 脚本执行时限，默认 5000（超时是硬错误） |
 | `--group-report` | 输出分组统计（每组格数 / palette / 悬空 / 不连通）与贴图审计 |
 | `--json` | 结构化输出，便于 agent 解析 |
-| `--manifest FILE` | 把与 `--json` 相同的结构化 JSON 写到文件（父目录自动创建），含 `selfcheck.images` / `selfcheck.asciiPath` / `selfcheck.planPath` / `selfcheck.materials` 等字段；`--no-selfcheck` 时 `selfcheck` 为 `null`；stdout 仍按是否 `--json` 输出；编译或校验失败时不写 |
+| `--manifest FILE` | 把与 `--json` 相同的结构化 JSON 写到文件（父目录自动创建），含 `selfcheck.images` / `selfcheck.asciiPath` / `selfcheck.planPath` / `selfcheck.materials` 等字段；`--no-selfcheck` 时 `selfcheck` 为 `null`；stdout 仍按是否 `--json` 输出；编译或校验失败时不写；写入失败（如目标已是目录）以退出码 1 报错，已写出的产物不回滚 |
 
 人类可读回执不打印自动生成的图片/ASCII 路径（出图只列视角、大小、哈希与覆盖率，ASCII 侧影与平面图只标已生成）；
 `build` 首行仍回显传入的 `-o`。需要出图路径、ASCII 路径、材料清单等完整信息时用 `--json` 或 `--manifest FILE`。
+
+自检包抛错时不会静默放行：stderr 输出 `mc-build: 自检包出错（.schem 已写出）：...`，退出码 1，不写 manifest、不输出成功回执或 JSON（`.schem` 已写出）。
+`--manifest` 写入失败时输出 `mc-build: 无法写 --manifest <路径>：<原因>`，退出码 1，不打印堆栈；已写出的产物不回滚。
+`-o/--out` 写入失败（如目标已是目录或父路径是普通文件）与 `--manifest` 同风格：输出 `mc-build: 无法写 <传入路径>：<原因>`，退出码 1，不打印堆栈；已写出的产物不回滚。
+校验层只接受原版命名空间：非 `minecraft:` 命名空间先于方块名查找被拒绝，即使方块名与原版同名（如 `custom:stone`、`custom:oak_stairs`）也判非法；属性列表内及括号周围不允许空白（如 `oak_stairs?facing = east`、`facing=east, shape=straight`），build 校验失败退出 1 且不写出 `.schem`。
+`--ground-seed` 需要 6 个数字 `x0,y0,z0,x1,y1,z1`；非法参数在运行脚本与自检前按用法错误退出 2，不写出 `.schem`、不写 manifest。
+`emit` 只在方块清单的 `fullState` 里提供补全全部属性后的完整规范状态，`blocks[].state`、`commands[].state` 与 `commands[].text` 保持蓝图原始状态串（属性列表空白去空白规范化除外，见 `emit`）；`.schem` 写出与自检产物不变（写出仍只展开原版命名空间的裸名，不做部分状态补全，见 `emit`）。
 
 ### `preview` —— 任意角度出图
 
@@ -335,34 +346,45 @@ mc-build emit    <in.schem>   [--origin x,y,z] [--clear-air] [--max-fill N] [--j
 | `--highlight-unconnected` | 高亮与地面不连通的格（红色） |
 | `--orbit N` | 绕一圈渲 N 帧，写 `<base>.orbit00.png` … |
 | `--ascii` | 额外打印完整 ASCII 侧影，不按固定行列数降采样 |
-| `--manifest FILE` | 把与 `--json` 相同的结构化 JSON 写到文件（父目录自动创建），含 `out` / `asciiText` / `shots`（每张图的完整路径）等字段；`--json` 仍照常输出 |
+| `--manifest FILE` | 把与 `--json` 相同的结构化 JSON 写到文件（父目录自动创建），含 `out` / `asciiText` / `shots`（每张图的完整路径）等字段；`--json` 仍照常输出；写入失败（如目标已是目录）以退出码 1 报错，已写出的产物不回滚 |
 
 人类可读输出不打印自动生成的图片路径（单图只报字节数，转盘逐帧只报帧号、方位与仰角）；
 需要每张图的完整路径时用 `--json` 或 `--manifest FILE`。
+`--manifest` 写入失败时输出 `mc-build: 无法写 --manifest <路径>：<原因>`，退出码 1，不打印堆栈；已写出的产物不回滚。
+`-o/--out` 写入失败（如目标已是目录或父路径是普通文件）同样输出 `mc-build: 无法写 <传入路径>：<原因>`，退出码 1，不打印堆栈；已写出的产物不回滚。
 `--orbit` 可单独配合 `--elevation D` 调整俯仰（默认 30°），不需要成对给 `--azimuth`。
 
 **为什么默认正交**：判断开间大小、比例是否走样，正交才不会骗人。要看空间感再切 `--persp`。
 
 ### `emit` —— 施工计划
 
-把 `.schem` 翻译成可执行的放置动作，两种消费者共用同一份计划：
+把 `.schem` 翻译成施工计划，两种消费者共用同一份计划：
 
 - 命令执行器：`/fill` + `/setblock`（需要 op，瞬间完成）；
 - 手工执行器：逐块放置（以玩家身份，需要材料）。
 
-同一状态的格子会贪心合并成长方体，所以一片同料地面是一条 `/fill`，而不是几千条 `/setblock`。
+同一原始状态文本的格子会贪心合并成长方体，所以一片同料地面是一条 `/fill`，而不是几千条 `/setblock`。
 实测 `examples/house.js`（1176 格、15 种状态）：**48 条 fill + 13 条 setblock**。
 
 | 参数 | 说明 |
 |---|---|
 | `--origin x,y,z` | 局部 `(0,0,0)` 放在世界的哪个坐标；默认用文件里的 origin |
-| `--clear-air` | 空气也写（清场）；默认只写非空气方块 |
+| `--clear-air` | 空气也写（清场）：所有空气变体（`air` / `cave_air` / `void_air` 及其 `minecraft:` 前缀写法）统一为 `minecraft:air`；默认只写非空气方块 |
 | `--max-fill N` | 单条 `/fill` 的方块上限，默认 32768（原版硬限制） |
 | `--json` | 输出完整计划（命令、方块清单、统计） |
-| `-o FILE` | 把计划写成 JSON 文件 |
+| `-o FILE` | 把计划写成 JSON 文件；写入失败与 `--manifest` 同风格：单行 `mc-build: 无法写 <传入路径>：<原因>`、退出 1、不打印堆栈，已写出的产物不回滚 |
+
+计划里的命令是 `{ text, state, region }`，方块是 `{ x, y, z, state, fullState, entity? }`：
+
+- `commands[].text`、`commands[].state` 与 `blocks[].state` 都保持蓝图原始状态串（可能只声明部分属性）：命令文本不写默认属性，命令长度与 256 限制按 `text` 计，`stats.maxCommandLength` 是当前最长命令长度；命令按原始状态文本分组，原始写法不同的状态不合并；`stats.states` 统计原始状态去重数。
+- 除 `--clear-air` 对空气的统一外，原始状态串的唯一规范化例外是属性列表空白：来自外部未校验 `.schem` 的状态若在括号两侧或属性列表内带空白（如 `oak_stairs[facing = east]`），`emit` 先去空白（`oak_stairs[facing=east]`）再进入命令文本、`state`、`fullState`、分组与 `stats.states`，仅空白不同的写法合并为同一分组，确保属性列表空白不进入命令（不产出由此导致的含空格无效命令）。`build` 的校验层则直接拒绝这类状态（`oak_stairs?facing = east`、`facing=east, shape=straight` 等，退出码 1 且不写出 `.schem`）。
+- `--clear-air` 时所有空气变体（`minecraft:air` / `minecraft:cave_air` / `minecraft:void_air` 及 `air` / `cave_air` / `void_air` 裸名写法）在 `commands[].text`、`commands[].state`、`blocks[].state` / `fullState`、分组与 `stats.states` 统计中统一为 `minecraft:air` 并合并为同一组；`stats.air` / `nonAir` / `cells` 口径不变。非 `--clear-air` 仍跳过空气（`stats.air` 照常计数，但不进入命令、方块清单与 `stats.states`）。
+- `blocks[].fullState` 是补全全部属性与默认值后的完整规范状态：属性顺序按目标版本方块数据（minecraft-data）的属性顺序，已写出的合法属性值保留，其余补默认值。下游用原始 `state` 做声明属性的子集比较，不把游戏自动计算的属性（楼梯 `shape`、`waterlogged`、栅栏/红石连接、树叶 `distance` 等）当作硬目标；需要完整状态的消费者（如下游施工前快照）使用 `fullState`。
+- `fullState` 补全只认原版命名空间（`minecraft:` 或无命名空间）：遇到未知方块、未知或非法属性、非 `minecraft:` 命名空间，或目标 DataVersion 缺失/不认识（没有对应 minecraft-data）时，`fullState === state`，不崩溃、不猜测。
+- 这一补全只发生在 `emit` 计划的 `fullState` 里；`.schem` 写出与自检产物不变（写出只对原版命名空间的裸名做默认展开，不做部分状态补全）。
 
 原版聊天包最长 256 字符：`stats.maxCommandChars` 固定为 256，`stats.maxCommandLength` 是当前最长命令；
-超长命令不会被截断，而是列进 `tooLong` 并让退出码为 1。
+超长命令不会被截断，而是列进 `tooLong`（同时 `ok` 为 `false`、`stats.tooLong` 计数）。`emit` 只要成功生成计划就退出码 0，不可执行性由计划内的 `ok`、`tooLong`、`stats.maxCommandChars`（配合 `stats.maxCommandLength`）表达，人类可读输出首行显示 `FAIL emit`；读 `.schem` 失败、`-o` 写入失败退出码 1（`-o` 写入失败输出单行 `mc-build: 无法写 <传入路径>：<原因>`，不打印堆栈，已写出的产物不回滚）；参数错误退出码 2。
 
 `emit` 只产出计划，**不连接服务器、不执行任何命令**——执行由调用方决定。
 
@@ -453,7 +475,7 @@ mc-build tutorial errors
 
 **客观检查（有 `error` 就是没通过）**
 
-- palette 中每个方块状态都在目标版本的 `minecraft-data` 表里，非法项给**坐标簇**
+- palette 中每个方块状态都在目标版本的 `minecraft-data` 表里，非法项给**坐标簇**；只接受原版命名空间，非 `minecraft:` 命名空间先于方块名查找被拒绝（即使与原版方块同名，如 `custom:stone`），属性列表内及括号周围空白同样判非法
 - 全空检测
 - 尺寸 / 非空气格数 / palette / 材料统计
 - 悬空检测（三种口径）：**下方无支撑**、**与地面不连通**、**单面悬挂**
@@ -471,6 +493,7 @@ mc-build tutorial errors
 **出图产物**：等距主视角 + 四立面 + 俯视平面，全部**确定性渲染**（无随机、无时间，
 颜色映射是纯函数，同一输入渲两次字节级一致——有测试常驻守着这条）。
 人类可读回执不列自动生成的图片/ASCII 路径；图片与 ASCII 的完整路径、材料清单（`selfcheck.images` / `selfcheck.asciiPath` / `selfcheck.planPath` / `selfcheck.materials`）在 `--json` 或 `--manifest` 的结构化结果里。
+自检包自身抛错时不会静默放行：`.schem` 已写出，stderr 输出 `mc-build: 自检包出错（.schem 已写出）：...`，退出码 1，不写 manifest、不输出成功回执或 JSON。
 
 ---
 
@@ -521,7 +544,7 @@ PASS  render.test.mjs         PASS  schem-v2.test.mjs
 - **确定性**：同一输入渲两次，PNG 字节级一致
 - **沙箱**：`require` / `process` / `fetch` 拿不到；非确定性 API 抛错
 - **格式**：v3 与 v2 的 NBT 外层差异、`BlockEntities` 承重 tag、varint 索引顺序
-- **校验**：非法方块名 / 属性名 / 属性值全部报错，且不被静默替换
+- **校验**：非法方块名 / 属性名 / 属性值、非 `minecraft:` 命名空间、属性列表空白全部报错，且不被静默替换
 - **状态推导**：楼梯 `facing` / `shape` / `half` 的四邻拟合
 - **格子越界**：`set` 静默忽略、`get` 返回空气，不抛异常
 

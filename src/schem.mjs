@@ -435,17 +435,19 @@ function normalizeLowConfidence(list, where) {
 }
 
 /**
- * 混和基数还原方块的**默认属性组合**。
+ * 混和基数还原方块的**默认属性键值对**，顺序与 minecraft-data 的 block.states 一致。
  *
  * minecraft-data 里扁平化（1.13+）方块的 stateId = minStateId + Σ(index_i × Π_{j>i} num_values_j)，
  * 所以 `defaultState - minStateId` 可以按 num_values 从后往前逐位除回来，得到每个属性的下标。
  * bool 的下标约定：0 = 'true'，1 = 'false'（与 prismarine-schematic `states.js` 的 parseValue 一致；
  * 已用已知原版默认值交叉验证：oak_log→axis=y、oak_leaves→distance=7,persistent=false、water→level=0）。
+ *
+ * @returns {[string,string][]|null} 无属性方块返回 []；缺默认状态无法还原时返回 null
  */
-function defaultPropertyString(block) {
+function defaultProperties(block) {
   const states = block.states ?? [];
-  if (states.length === 0) return '';
-  if (!Number.isInteger(block.defaultState) || !Number.isInteger(block.minStateId)) return '';
+  if (states.length === 0) return [];
+  if (!Number.isInteger(block.defaultState) || !Number.isInteger(block.minStateId)) return null;
   let rest = block.defaultState - block.minStateId;
   const idx = new Array(states.length);
   for (let i = states.length - 1; i >= 0; i--) {
@@ -457,20 +459,90 @@ function defaultPropertyString(block) {
     const raw = Array.isArray(s.values) && s.values.length > 0
       ? s.values[idx[i]]
       : (s.type === 'bool' ? (idx[i] === 0 ? 'true' : 'false') : String(idx[i]));
-    return `${s.name}=${raw}`;
-  }).join(',');
+    return [s.name, String(raw)];
+  });
 }
 
-/** 裸名 → 完整默认状态串；无属性/未知方块/无法还原时原样返回。 */
+/**
+ * 状态串头部 → 原版方块名：只接受无命名空间或 `minecraft:` 前缀。
+ * 其它命名空间返回 null——原版方块表不描述它们，不能套用同名方块补全。
+ */
+function vanillaBlockName(head) {
+  const colon = head.indexOf(':');
+  if (colon === -1) return head;
+  return head.slice(0, colon) === 'minecraft' ? head.slice(colon + 1) : null;
+}
+
+/** 裸名 → 完整默认状态串；无属性/未知方块/非原版命名空间/无法还原时原样返回。 */
 export function expandBareState(state, blocksByName) {
   if (typeof state !== 'string' || state.includes('[')) return state;
   if (!blocksByName) return state;
-  const colon = state.indexOf(':');
-  const name = colon === -1 ? state : state.slice(colon + 1);
+  const name = vanillaBlockName(state);
+  if (name === null) return state;
   const block = blocksByName[name];
   if (!block) return state;
-  const props = defaultPropertyString(block);
-  return props ? `${state}[${props}]` : state;
+  const props = defaultProperties(block);
+  if (props === null || props.length === 0) return state;
+  return `${state}[${props.map(([key, value]) => `${key}=${value}`).join(',')}]`;
+}
+
+/** 校验属性取值是否落在 minecraft-data 对该属性的定义内（bool / 枚举 / 整数）。 */
+function isValidPropertyValue(def, value) {
+  if (def.type === 'bool') return value === 'true' || value === 'false';
+  if (Array.isArray(def.values) && def.values.length > 0) {
+    return def.values.some((allowed) => String(allowed) === value);
+  }
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 0 && n < (def.num_values ?? 0);
+}
+
+/**
+ * 把方块状态串补全为**完整规范状态**：包含全部属性与默认值，属性顺序按
+ * minecraft-data 的 block.states；已写出的属性值保留；裸名沿用 expandBareState。
+ * 只补全原版命名空间（`minecraft:` 前缀或无命名空间）。
+ *
+ * 未知方块名/未知属性/非法取值/畸形状态/非原版命名空间/无法还原默认值时
+ * **原样返回**，不猜测、不抛错——交给校验层或调用方处理。
+ *
+ * 与 expandBareState 的区别：本函数还补全只写了一部分属性的状态串，
+ * 供施工计划输出 blocks[].fullState；`.schem` 写出仍走 expandBareState（只展开裸名）。
+ *
+ * @param {string} state
+ * @param {object|null|undefined} blocksByName minecraft-data 的 blocksByName
+ * @returns {string}
+ */
+export function completeStateString(state, blocksByName) {
+  if (typeof state !== 'string' || !blocksByName) return state;
+  const open = state.indexOf('[');
+  if (open === -1) return expandBareState(state, blocksByName);
+  if (!state.endsWith(']')) return state;
+  const propText = state.slice(open + 1, -1);
+  if (propText.length === 0 || propText.includes('[') || propText.includes(']')) return state;
+  const head = state.slice(0, open);
+  const name = vanillaBlockName(head);
+  if (name === null) return state;
+  const block = blocksByName[name];
+  if (!block) return state;
+  const defs = block.states ?? [];
+  if (defs.length === 0) return state;
+  const defaults = defaultProperties(block);
+  if (defaults === null) return state;
+
+  const provided = new Map();
+  for (const raw of propText.split(',')) {
+    const pair = raw.trim();
+    const eq = pair.indexOf('=');
+    if (eq === -1) return state;
+    const key = pair.slice(0, eq).trim();
+    const value = pair.slice(eq + 1).trim();
+    if (key.length === 0 || value.length === 0 || provided.has(key)) return state;
+    const def = defs.find((d) => d.name === key);
+    if (!def || !isValidPropertyValue(def, value)) return state;
+    provided.set(key, value);
+  }
+
+  const props = defaults.map(([key, fallback]) => `${key}=${provided.get(key) ?? fallback}`);
+  return `${head}[${props.join(',')}]`;
 }
 
 /**
