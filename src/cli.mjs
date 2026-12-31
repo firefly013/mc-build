@@ -18,14 +18,14 @@
  * 退出码：0 成功（emit 生成计划即成功，即使 ok=false）；1 编译/校验/读写/自检失败；2 用法错误。
  */
 
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, statSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, resolve, basename } from 'node:path';
 import { TUTORIAL_HELP, listTutorialChapters, renderCommandHelp, renderTutorial } from './tutorial.mjs';
 
 const USAGE = `mc-build —— LLM 写的脚本 → 标准建筑文件（.schem）
 
 用法：
-  mc-build build   <script.js>  -o <out.schem> [--mc VERSION] [--format schem|schem2] [--views top,south,east] [--group-report] [--timeout MS] [--json] [--manifest FILE]
+  mc-build build   <script.js>  -o <out.schem> [--mc VERSION] [--format schem|schem2] [--views top,south,east] [--group-report] [--timeout MS] [--import-root DIR] [--json] [--manifest FILE]
   mc-build preview <in.schem>   -o <out.png>   [--view NAME | --azimuth D --elevation D | --eye x,y,z --target x,y,z] [--crop x0,y0,z0,x1,y1,z1] [--orbit N] [--persp [--fov D]] [--shift-x D --shift-y D] [--ruler [STEP]] [--ascii] [--zoom N] [--json] [--manifest FILE]
   mc-build check   <in.schem>   [--json]
   mc-build assets  <dir>        [--json]
@@ -41,6 +41,13 @@ const USAGE = `mc-build —— LLM 写的脚本 → 标准建筑文件（.schem�
                           v2 与 v3 方块数据完全一致，只是 NBT 外层不同；WorldEdit 两种都读。
           --views 覆盖自检出图视角（默认 6 视角；所有场景完整出图）。
           --timeout MS 脚本执行时限（默认 5000；百万格级自建场景按需放宽，超时仍是硬错误）。
+          --import-root DIR 跨文件导入根目录（牢笼根），仅 build 支持；默认 CLI 运行目录，
+                          相对路径按 CLI 当前目录解析；目标为符号链接时按真实路径作为导入根；
+                          根内符号链接按真实路径判定，指向根外的引用被拒绝。
+                          use() / pasteSchem / drawImage / importMesh 的路径仍相对主脚本
+                          所在目录解析，只要求不越出此目录；主脚本目录必须在该目录之内。
+                          缺值/空值/后接 - 开头参数按用法错误退出 2；不存在、不是目录或
+                          不可读时单行报错退出 1（回显传入路径，不泄漏绝对路径、不打印堆栈）。
           --group-report 额外输出**分组统计**（每组格数/palette/悬空/不连通）与贴图审计。
           --manifest FILE 把本命令 --json 会输出的同一个结构化 JSON 写到文件（父目录自动创建）；
                           stdout 仍按是否加 --json 输出。人类可读输出不打印自动生成的图片/ASCII 路径
@@ -149,6 +156,11 @@ function parseArgs(argv) {
       if (v === undefined || v.trim() === '' || v.startsWith('-')) die('--manifest 需要文件路径');
       out.flags.manifest = v;
       i++;
+    } else if (a === '--import-root') {
+      const v = rest[i + 1];
+      if (v === undefined || v.trim() === '' || v.startsWith('-')) die('--import-root 需要目录路径');
+      out.flags.importRoot = v;
+      i++;
     } else if (a === '--origin') {
       out.flags.origin = rest[++i];
     } else if (a === '--clear-air') {
@@ -238,6 +250,37 @@ function writeJsonOrDie(path, value) {
   }
 }
 
+/** `--import-root`：必须是存在且可读取的目录，返回真实绝对路径；目标错误单行 stderr、退出 1，不泄漏绝对路径或堆栈。 */
+function resolveImportRoot(raw) {
+  const abs = resolve(raw);
+  const fail = (message) => {
+    process.stderr.write(`mc-build: ${message}\n`);
+    process.exit(1);
+  };
+  const readReason = (e) => withUserPath(e?.message ?? e, [
+    [abs, raw],
+    [dirname(abs), dirname(raw)],
+  ]);
+  let stats;
+  try {
+    stats = statSync(abs);
+  } catch (e) {
+    if (e?.code === 'ENOENT') fail(`--import-root 目录不存在：${raw}`);
+    fail(`--import-root 无法读取目录 ${raw}：${readReason(e)}`);
+  }
+  if (!stats.isDirectory()) fail(`--import-root 需要目录：${raw}（不是目录）`);
+  try {
+    readdirSync(abs); // 真正读取目录项：仅有 stat 权限（如 chmod 111）不算可读
+  } catch (e) {
+    fail(`--import-root 无法读取目录 ${raw}：${readReason(e)}`);
+  }
+  try {
+    return realpathSync(abs); // 牢笼比较使用真实路径，与主脚本目录（物理 cwd）基准一致
+  } catch (e) {
+    fail(`--import-root 无法读取目录 ${raw}：${readReason(e)}`);
+  }
+}
+
 /**
  * 目标版本。契约铁律 6 要求 DataVersion 显式，所以这里不依赖任何库的默认值。
  *
@@ -311,15 +354,18 @@ async function cmdBuild(args) {
     });
   }
 
+  const importBase = args.flags.importRoot === undefined ? process.cwd() : resolveImportRoot(args.flags.importRoot);
+
   let grid;
   const resolvedSrc = resolve(src);
   try {
-    // [D25] 路径【相对主脚本所在目录】解析（写脚本时最直觉），牢笼根 = 项目根（CLI 运行目录）：
-    // scenes/ 下的脚本既能 use('./lib.js'，也能 use('../assets/x.js'），但不许越出项目根。
+    // [D25] 路径【相对主脚本所在目录】解析（写脚本时最直觉），牢笼根 = --import-root 或 CLI 运行目录：
+    // scenes/ 下的脚本既能 use('./lib.js')，也能 use('../assets/x.js')，但都不许越出牢笼根；
+    // 主脚本所在目录必须位于牢笼根之内（jsrun 校验）。
     grid = runJsScript(text, {
       dataVersion,
       source: resolvedSrc,
-      importBase: process.cwd(),
+      importBase,
       scriptDir: dirname(resolvedSrc),
       timeoutMs: args.flags.timeoutMs,
     });
@@ -906,6 +952,9 @@ const commandNames = new Set(['build', 'preview', 'check', 'assets', 'emit']);
 
 if (rawVerb !== 'build' && rawVerb !== 'preview' && rawRest.includes('--manifest')) {
   die('--manifest 只支持 build 与 preview');
+}
+if (rawVerb !== 'build' && rawRest.some((arg) => arg === '--import-root' || arg.startsWith('--import-root='))) {
+  die('--import-root 只支持 build');
 }
 
 if (rawVerb === 'tutorial') {

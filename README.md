@@ -282,9 +282,9 @@ SELFCHECK OK  19x13x19 · origin -2,0,-2
 
 脚本 console、诊断、校验错误、自检异常簇、分组报告和施工计划都完整输出，不设条数或字符上限。ASCII 按自然尺寸生成；资源或格式超限明确失败，不截断后继续；施工命令超过 256 字符同样不截断，退出码仍为 0，不可执行性由计划内字段表达（见 `emit`）。
 
-退出码：`0` 成功（`emit` 成功生成计划即为 0，即使计划内 `ok` 为 `false`、`tooLong` 非空）；`1` 编译、校验、读写失败或自检包出错（含 `assets` 目标不存在/不是目录/不可读、`-o/--out` 与 `--manifest` 写入失败）；`2` 用法错误（含 `--ground-seed` 不是 6 个数字 `x0,y0,z0,x1,y1,z1`）。
+退出码：`0` 成功（`emit` 成功生成计划即为 0，即使计划内 `ok` 为 `false`、`tooLong` 非空）；`1` 编译、校验、读写失败或自检包出错（含 `assets` 目标不存在/不是目录/不可读、`--import-root` 不存在/不是目录/不可读、`-o/--out` 与 `--manifest` 写入失败）；`2` 用法错误（含 `--ground-seed` 不是 6 个数字 `x0,y0,z0,x1,y1,z1`、`--import-root` 缺值/空值/后接 `-` 开头参数、`--import-root` 用于 `build` 以外的命令）。
 
-路径相关错误回显调用方传入的相对路径或参数，不泄漏宿主绝对路径；回显本身不改变错误语义与退出码。编译失败回显脚本路径；`use()` 找不到文件或越界、`pasteSchem` / `drawImage` / `importMesh` 读取失败回显传入的相对路径；`assets` 人类可读首行回显传入的目录参数，其 `.schem` 读取失败与库导入失败的错误也回显传入的相对路径（JSON 结构与语义不变）；自检包错误与 `--manifest` 写入失败（含父目录创建失败）回显传入的 `--shots` / `--manifest` 路径；`-o/--out` 写入失败回显传入的路径（`--orbit` 回显由其派生的帧路径）；`--ground-seed` 非法回显收到的参数值。`assets` 目标不存在/不是目录/不可读、`-o/--out` 与 `--manifest` 写入失败均单行输出到 stderr（如 `mc-build: assets 需要目录：<dir>（不是目录）`；`--json` 下同样如此，不输出半成品 JSON），退出 1，不打印堆栈。
+路径相关错误回显调用方传入的相对路径或参数，不泄漏宿主绝对路径；回显本身不改变错误语义与退出码。编译失败回显脚本路径；`use()` 找不到文件或越界、`pasteSchem` / `drawImage` / `importMesh` 读取失败回显传入的相对路径；`assets` 人类可读首行回显传入的目录参数，其 `.schem` 读取失败与库导入失败的错误也回显传入的相对路径（JSON 结构与语义不变）；自检包错误与 `--manifest` 写入失败（含父目录创建失败）回显传入的 `--shots` / `--manifest` 路径；`-o/--out` 写入失败回显传入的路径（`--orbit` 回显由其派生的帧路径）；`--ground-seed` 非法回显收到的参数值；`--import-root` 目标错误回显传入的目录参数，主脚本目录不在 `--import-root` 之内以编译失败退出 1。`assets` 目标不存在/不是目录/不可读、`--import-root` 不存在/不是目录/不可读、`-o/--out` 与 `--manifest` 写入失败均单行输出到 stderr（如 `mc-build: assets 需要目录：<dir>（不是目录）`、`mc-build: --import-root 目录不存在：<dir>`、`mc-build: --import-root 需要目录：<dir>（不是目录）`、`mc-build: --import-root 无法读取目录 <dir>：<原因>`；`--json` 下同样如此，不输出半成品 JSON），退出 1，不打印堆栈。
 
 完整官方级教程已经内置到命令行，不依赖外部文档：
 
@@ -299,8 +299,8 @@ mc-build help emit              # help 别名
 
 ```
 mc-build build   <script.js>  -o <out.schem> [--mc VERSION] [--format schem|schem2]
-                              [--views top,south,east] [--group-report] [--timeout MS] [--json]
-                              [--manifest FILE]
+                              [--views top,south,east] [--group-report] [--timeout MS]
+                              [--import-root DIR] [--json] [--manifest FILE]
 mc-build preview <in.schem>   -o <out.png>   [--view NAME | --azimuth D --elevation D
                               | --eye x,y,z --target x,y,z] [--crop x0,y0,z0,x1,y1,z1]
                               [--orbit N] [--persp [--fov D]] [--ruler [STEP]] [--ascii]
@@ -318,6 +318,7 @@ mc-build emit    <in.schem>   [--origin x,y,z] [--clear-air] [--max-fill N] [--j
 | `--format schem\|schem2` | `schem` 写 Sponge **v3**；`schem2` 写 **v2**（Baritone 的 `#build` 只认 v2） |
 | `--views a,b,c` | 覆盖默认 6 视角；所有场景都完整出图，不因体素数量自动删视角 |
 | `--timeout MS` | 脚本执行时限，默认 5000（超时是硬错误） |
+| `--import-root DIR` | 跨文件导入根目录（牢笼根），仅 `build` 支持（其它子命令传入按用法错误退出 2）；默认 CLI 运行目录，相对路径按 CLI 当前目录解析，目标为符号链接时按真实路径作为导入根；根内符号链接按真实路径判定，指向根外的引用被拒绝。`use()` / `pasteSchem` / `drawImage` / `importMesh` 的路径仍相对主脚本所在目录解析，只要求不越出此目录；主脚本目录必须在该目录之内。缺值/空值/后接 `-` 开头参数按用法错误退出 2；不存在/不是目录/不可读单行报错退出 1 |
 | `--group-report` | 输出分组统计（每组格数 / palette / 悬空 / 不连通）与贴图审计 |
 | `--json` | 结构化输出，便于 agent 解析 |
 | `--manifest FILE` | 把与 `--json` 相同的结构化 JSON 写到文件（父目录自动创建），含 `selfcheck.images` / `selfcheck.asciiPath` / `selfcheck.planPath` / `selfcheck.materials` 等字段；`--no-selfcheck` 时 `selfcheck` 为 `null`；stdout 仍按是否 `--json` 输出；编译或校验失败时不写；写入失败（如目标已是目录）以退出码 1 报错，已写出的产物不回滚 |
@@ -330,6 +331,7 @@ mc-build emit    <in.schem>   [--origin x,y,z] [--clear-air] [--max-fill N] [--j
 `-o/--out` 写入失败（如目标已是目录或父路径是普通文件）与 `--manifest` 同风格：输出 `mc-build: 无法写 <传入路径>：<原因>`，退出码 1，不打印堆栈；已写出的产物不回滚。
 校验层只接受原版命名空间：非 `minecraft:` 命名空间先于方块名查找被拒绝，即使方块名与原版同名（如 `custom:stone`、`custom:oak_stairs`）也判非法；属性列表内及括号周围不允许空白（如 `oak_stairs?facing = east`、`facing=east, shape=straight`），build 校验失败退出 1 且不写出 `.schem`。
 `--ground-seed` 需要 6 个数字 `x0,y0,z0,x1,y1,z1`；非法参数在运行脚本与自检前按用法错误退出 2，不写出 `.schem`、不写 manifest。
+`--import-root` 只支持 `build`：`preview` / `check` / `assets` / `emit` / `tutorial` / `help` 等传入（含 `--import-root=...` 写法）按用法错误退出 2（`mc-build: --import-root 只支持 build`），不执行命令。`build` 的 `--import-root` 缺值、空值或后接 `-` 开头参数按用法错误退出 2（在运行脚本前）；目标不存在/不是目录/不可读（无法列出目录项）时单行 stderr 报错退出 1（`mc-build: --import-root 目录不存在：<dir>` / `mc-build: --import-root 需要目录：<dir>（不是目录）` / `mc-build: --import-root 无法读取目录 <dir>：<原因>`），不泄漏绝对路径、不打印堆栈。目标为符号链接时按真实路径作为导入根比较（主脚本目录同样按真实路径），因此可以用指向真实工作区的符号链接指定根；根内符号链接按真实路径判定，指向根外的引用被拒绝。`-o`、`--manifest`、`--shots` 等相对路径仍按 CLI 当前目录解析，不随 `--import-root` 改变；不传时导入根仍是 CLI 当前目录。主脚本目录不在 `--import-root` 之内时编译失败退出 1。
 `emit` 只在方块清单的 `fullState` 里提供补全全部属性后的完整规范状态，`blocks[].state`、`commands[].state` 与 `commands[].text` 保持蓝图原始状态串（属性列表空白去空白规范化除外，见 `emit`）；`.schem` 写出与自检产物不变（写出仍只展开原版命名空间的裸名，不做部分状态补全，见 `emit`）。
 
 ### `preview` —— 任意角度出图
@@ -462,7 +464,9 @@ mc-build tutorial errors
 | `setSign(x, y, z, lines, opts?)` | 告示牌（作为方块实体写入） |
 | `setNbt(x, y, z, nbt)` | 写入方块实体 NBT |
 | `markLegalOverhang(x, y, z)` | 标记「合法悬挑」，不计入悬空告警 |
-| `use('./lib.js')` | 跨文件导入构件（路径必须落在项目根内） |
+| `use('./lib.js')` | 跨文件导入构件（路径必须落在导入根内；默认 CLI 运行目录，仅 `build` 支持 `--import-root DIR` 指定） |
+
+> 跨文件路径（`use()` / `pasteSchem` / `drawImage` / `importMesh`）都相对主脚本所在目录解析，不许越出导入根（默认 CLI 运行目录；仅 `build` 支持 `--import-root DIR`，可指定工作区根，例如从 `build/blueprints/house` 引用 `../../library/...`）；主脚本目录必须在导入根之内；根内符号链接按真实路径判定，指向根外的引用被拒绝。
 
 > ⚠️ `Math.random()`、`Date.now()`、`new Date()`、`performance.now()` 一律抛错并给出替代方案——
 > 否则同一个脚本重跑会得到不同的房子。
@@ -513,8 +517,10 @@ mc-build/
 │   ├── selfcheck.mjs      # 自检包：客观检查 + 出图
 │   ├── imaging.mjs        # 图片解码 / 文字栅格化（宿主侧）
 │   ├── mesh.mjs           # OBJ 三角网格（实验性）
+│   ├── emit.mjs           # 施工计划：命令序列 + 方块清单
+│   ├── tutorial.mjs       # 内置教程与命令帮助的唯一真源
 │   └── blockcolors.mjs    # 方块近似色表（像素画映射）
-├── test/                  # 11 套测试，纯 node:test，零框架依赖
+├── test/                  # 14 套测试，纯 node:test，零框架依赖
 ├── scripts/run-all-tests.mjs
 ├── examples/house.js      # 上文的江南小筑
 ├── assets/                # README 用图
@@ -531,12 +537,13 @@ npm test
 ```
 
 ```
-PASS  imaging.test.mjs        PASS  schem.test.mjs       PASS  states.test.mjs
-PASS  imports.test.mjs        PASS  selfcheck.test.mjs   PASS  terrain.test.mjs
-PASS  mesh.test.mjs           PASS  signs.test.mjs       PASS  voxelbuilder.test.mjs
-PASS  render.test.mjs         PASS  schem-v2.test.mjs
+PASS  emit.test.mjs          PASS  full-output.test.mjs   PASS  imaging.test.mjs
+PASS  imports.test.mjs       PASS  mesh.test.mjs          PASS  render.test.mjs
+PASS  schem-v2.test.mjs      PASS  schem.test.mjs         PASS  selfcheck.test.mjs
+PASS  signs.test.mjs         PASS  states.test.mjs        PASS  terrain.test.mjs
+PASS  tutorial.test.mjs      PASS  voxelbuilder.test.mjs
 
-11/11 通过
+14/14 通过
 ```
 
 覆盖的关键不变量：

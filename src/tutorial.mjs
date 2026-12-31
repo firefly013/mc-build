@@ -38,8 +38,9 @@ export const TUTORIAL_CHAPTERS = [
 退出码：
   0  成功（包括 tutorial / help；emit 只要生成计划即为 0，即使 ok=false、tooLong 非空）
   1  编译、校验、读写失败或自检包出错（含 emit 读 .schem 失败、assets 目标不存在/
-     不是目录/不可读、-o/--out 与 --manifest 写失败）
-  2  用法错误、未知命令、未知章节、参数冲突（含 --ground-seed 不是 6 个数字）
+     不是目录/不可读、--import-root 不存在/不是目录/不可读、-o/--out 与 --manifest 写失败）
+  2  用法错误、未知命令、未知章节、参数冲突（含 --ground-seed 不是 6 个数字、
+     --import-root 缺值/空值/后接 - 开头参数或用于 build 以外的命令）
 
 设计原则：
   - 使用 JavaScript，不另造 DSL。
@@ -262,6 +263,11 @@ importMesh：
 脚本执行：
   --timeout MS           脚本超时，默认 5000；超时是硬错误
   --infer-states         启用 L2 状态推断；JS 显式状态默认保留
+  --import-root DIR      跨文件导入根目录（牢笼根），仅 build 支持；默认 CLI 运行目录，
+                         相对路径按 CLI 当前目录解析；目标为符号链接时按真实路径作为
+                         导入根；根内符号链接按真实路径判定，指向根外的引用被拒绝。
+                         use() / pasteSchem / drawImage / importMesh 的路径仍相对
+                         主脚本目录解析，只要求不越出此目录；主脚本目录必须位于此目录之内。
 
 自检与图像：
   --no-selfcheck         关闭 SELFCHECK 与默认出图
@@ -306,6 +312,15 @@ importMesh：
   - .schem 写出与自检产物不变（写出仍只展开原版命名空间的裸名，不做部分状态补全）；
     emit 只在 blocks[].fullState 提供完整规范状态，blocks[].state 与 commands[].state
     保持蓝图原始状态串（属性列表空白去空白规范化除外），见 emit 章节。
+  - --import-root 只支持 build；其它命令传入按用法错误退出 2（不执行命令）。
+  - build 的 --import-root 缺值、空值或后接 - 开头参数按用法错误退出 2；目标不存在、
+    不是目录或不可读（无法列出目录项）时单行 stderr 报错退出 1（如
+    mc-build: --import-root 目录不存在：<dir> /
+    mc-build: --import-root 需要目录：<dir>（不是目录） /
+    mc-build: --import-root 无法读取目录 <dir>：<原因>；回显传入路径，不泄漏绝对路径、
+    不打印堆栈）；目标为符号链接时按真实路径作为导入根（主脚本目录同样按真实路径比较）；
+    根内符号链接按真实路径判定，指向根外的引用被拒绝；
+    主脚本目录不在 --import-root 之内时编译失败退出 1。
   - 编译失败、use() / 素材读取失败、-o/--out 与 --manifest 写失败、--ground-seed 非法等
     错误文本回显调用方传入的相对路径或参数，不泄漏宿主绝对路径；目标/写入类错误单行
     输出到 stderr（--json 下同样不输出半成品 JSON），不打印堆栈。
@@ -313,7 +328,8 @@ importMesh：
 示例：
   mc-build build house.js -o out/house.schem --mc 1.21.4 --views main,south,top --json
   mc-build build city.js -o out/city.schem --timeout 30000 --group-report --shots out/city-views
-  mc-build build house.js -o out/house.schem --manifest out/house.json`,
+  mc-build build house.js -o out/house.schem --manifest out/house.json
+  cd build/blueprints/house && mc-build build script.js -o plan.schem --import-root ../../..`,
   },
   {
     id: 'preview',
@@ -571,7 +587,11 @@ importMesh：
 
 代码导入：
   const lib = use('./lib.js');
-  路径相对主脚本目录，必须落在项目根内。
+  use / pasteSchem / drawImage / importMesh 共用同一路径规则：相对主脚本目录解析，
+  不许越出导入根（默认 CLI 运行目录；仅 build 支持 --import-root DIR 指定导入根，
+  可设为工作区根，目标为符号链接时按真实路径解析，例如在 build/blueprints/house 下
+  use('../../library/helper.js') 与 builder.pasteSchem('../../library/part.schem', ...)），
+  且主脚本目录必须位于导入根之内；根内符号链接按真实路径判定，指向根外的引用被拒绝。
   同文件只执行一次；支持 .js 与可擦除类型的 .ts。
 
 定义构件：
@@ -618,6 +638,9 @@ pasteSchem 选项：
   - emit 的 --origin / --max-fill 等参数非法。
   - build 的 --ground-seed 不是 6 个数字 x0,y0,z0,x1,y1,z1（在运行脚本与自检前判非法，
     不写出 .schem、不写 manifest）。
+  - build 的 --import-root 缺值、空值或后接 - 开头参数（按用法错误退出 2）。
+  - 非 build 命令使用 --import-root（仅 build 支持，如 preview / check / assets / emit /
+    tutorial / help；按用法错误退出 2，不执行命令）。
 
 编译/校验/读写失败或自检包出错（退出码 1）：
   - 脚本抛异常或超过 --timeout。
@@ -630,6 +653,12 @@ pasteSchem 选项：
     mc-build: assets 需要目录：<dir>（不是目录）；不存在为 mc-build: 目录不存在：<dir>；
     不可读为 mc-build: assets 无法读取目录 <dir>：<原因>），退出码 1，不打印堆栈、
     不泄漏绝对路径；--json 下致命错误同样走单行 stderr，不输出半成品 JSON。
+  - build 的 --import-root 不存在/不是目录/不可读：单行 stderr 报错（如
+    mc-build: --import-root 目录不存在：<dir>；不是目录为
+    mc-build: --import-root 需要目录：<dir>（不是目录）；不可读（无法列出目录项）为
+    mc-build: --import-root 无法读取目录 <dir>：<原因>），退出码 1，不打印堆栈、
+    不泄漏绝对路径；符号链接按真实路径作为导入根；根内符号链接按真实路径判定，
+    指向根外的引用被拒绝；主脚本目录不在 --import-root 之内也以编译失败退出 1。
   - 自检包抛错：stderr 输出 mc-build: 自检包出错（.schem 已写出）：...，退出码 1，
     不写 manifest、不输出成功回执或 JSON（.schem 已写出）。
   - --manifest 写入失败（如目标已是目录或无权限）：stderr 输出
@@ -656,6 +685,7 @@ pasteSchem 选项：
   - -o/--out 写入失败（build / preview / emit）：回显传入的路径（preview --orbit 回显
     派生的帧路径）。
   - --ground-seed 非法：回显收到的参数值。
+  - --import-root 目标错误及主脚本目录越界：回显传入的目录参数 / 脚本路径。
 
 常见问题：
   1. 未知方块：检查拼写、命名空间与目标 MC 版本；命名空间只认原版，非 minecraft: 一律非法（即使与原版同名），属性列表内及括号周围不能有空白；不要期待自动替换。
@@ -669,6 +699,7 @@ pasteSchem 选项：
   9. 随机结果变化：替换 Math.random / Date / performance 为 randomAt / pickAt。
   10. 命令超长：emit 仍退出 0，以计划内 ok=false 与 tooLong 判定；拆小 fill、调整原点或建筑尺寸，不能截断命令。
   11. 写产物失败：检查 -o / --manifest 目标是否为目录或父路径是普通文件；退出码 1，不回滚已写出的其它产物。
+  12. 跨目录导入被拒（越出牢笼根目录）：导入根默认是 CLI 运行目录；要引用兄弟目录的构件库或成品，用 build --import-root 指定包含主脚本目录与目标目录的根（如工作区根）；主脚本目录必须在导入根之内。
 
 查询更多：
   mc-build tutorial --list

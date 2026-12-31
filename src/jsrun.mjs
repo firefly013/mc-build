@@ -22,8 +22,8 @@
  */
 
 import vm from 'node:vm';
-import { readFileSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep, win32 } from 'node:path';
+import { readFileSync, realpathSync } from 'node:fs';
+import { basename, dirname, isAbsolute, relative, resolve, sep, win32 } from 'node:path';
 import { stripTypeScriptTypes } from 'node:module';
 import { VoxelBuilder } from './voxelbuilder.mjs';
 import { createGrid, set as gridSet, countNonAir, histogram } from './ir.mjs';
@@ -271,10 +271,43 @@ export function guardComponentScope(builder, context) {
 const MAX_IMPORT_DEPTH = 8;
 const IMPORT_EXTS = /\.(js|ts)$/i;
 
+/** 路径是否位于目录内（根目录本身也算在内，兼容 `/` 这类以分隔符结尾的根）。 */
+function isWithinJail(path, jailDir) {
+  const root = jailDir.endsWith(sep) ? jailDir : jailDir + sep;
+  return path === jailDir || path.startsWith(root);
+}
+
+/**
+ * 真实路径解析（牢笼判定用）：目标存在时用 realpathSync；
+ * 目标不存在（复制/装载缺失文件等）时，对最近可解析的祖先做 realpath 后拼回剩余段，
+ * 防止「路径中间是指向根外的符号链接、末段文件不存在」绕过词法检查。
+ */
+function realPathForCheck(target) {
+  try {
+    return realpathSync(target);
+  } catch {
+    // 目标不存在或路径不可解析：逐级向上找最近的真实祖先
+  }
+  let current = target;
+  const rest = [];
+  for (;;) {
+    const parent = dirname(current);
+    if (parent === current) return target; // 到根仍不可解析：退回词法路径
+    rest.unshift(basename(current));
+    current = parent;
+    try {
+      return resolve(realpathSync(current), ...rest);
+    } catch {
+      // 该祖先也不存在/不可解析，继续向上
+    }
+  }
+}
+
 /**
  * 路径牢笼：路径相对【主脚本所在目录】解析（baseDir），
- * 但不许越出【牢笼根】（jailDir，通常 = 项目根 / CLI 运行目录）。
+ * 但不许越出【牢笼根】（jailDir，通常 = 项目根 / CLI 运行目录，build 可用 --import-root 指定）。
  * 两者缺省相同（直接调 runJsScript 的测试/文档验证保持旧行为）。
+ * 越界判定同时覆盖词法路径与真实路径：根内的符号链接按真实路径判定，指向根外的引用一律拒绝。
  */
 function resolveInsideJail(baseDir, request, what, jailDir = baseDir) {
   if (typeof request !== 'string' || !request.trim()) {
@@ -285,11 +318,26 @@ function resolveInsideJail(baseDir, request, what, jailDir = baseDir) {
   if (isAbsolute(request) || win32.isAbsolute(request)) {
     throw new Error(`[${what}] 只接受相对路径（相对主脚本所在目录），收到绝对路径 ${request}`);
   }
+  const jailRoot = realOrResolve(jailDir);
   const target = resolve(baseDir, request);
-  if (target !== jailDir && !target.startsWith(jailDir + sep)) {
-    throw new Error(`[${what}] 只能引用牢笼内的文件：${request} 解析为 ${relative(baseDir, target)}，越出牢笼根目录`);
-  }
+  const jailError = () => new Error(
+    `[${what}] 只能引用牢笼内的文件：${request} 解析为 ${relative(baseDir, target)}，越出牢笼根目录`,
+  );
+  if (!isWithinJail(target, jailRoot)) throw jailError();
+  // 词法上在根内还不够：目标（或其最近存在的祖先）经符号链接解析后的真实路径也必须在根内。
+  if (!isWithinJail(realPathForCheck(target), jailRoot)) throw jailError();
   return target;
+}
+
+/** 存在的路径取真实路径（解开符号链接，与物理 cwd 一致）；不存在时退回 resolve，保持调用方原有行为。 */
+function realOrResolve(path) {
+  const abs = resolve(path);
+  try {
+    return realpathSync(abs);
+  } catch {
+    // 路径不存在时保留 resolve 结果：缺文件由读取处报错，不在这里改变语义
+    return abs;
+  }
 }
 
 /** 错误文案里的宿主绝对路径换回调用方给出的相对路径（只改文案，不改变失败行为）。 */
@@ -645,15 +693,15 @@ export function runJsScript(code, opts = {}) {
 
   // [D20–D22] 跨文件复用：代码导入 use() + 数据导入装载器（pasteSchem / drawImage）。
   //   路径【相对主脚本所在目录】解析（opts.scriptDir），牢笼根 = opts.importBase
-  //   （CLI 传项目根：scenes/ 下的脚本既能 use('./lib.js'，也能 use('../assets/x.js'）。
-  //   不传 scriptDir 时两者相同（直接调 runJsScript 的测试/文档验证行为不变）。
-  //   文字栅格化（drawText）不走文件系统。
+  //   （CLI build 传 --import-root 或 CLI 运行目录：scenes/ 下的脚本既能 use('./lib.js')，
+  //   也能 use('../assets/x.js')；符号链接按真实路径解开，与物理 cwd 基准一致）。不传 scriptDir
+  //   时两者相同（直接调 runJsScript 的测试/文档验证行为不变）。文字栅格化（drawText）不走文件系统。
   const imports = { list: [] };
   if (opts.importBase) {
-    const jailDir = resolve(opts.importBase);
-    const baseDir = opts.scriptDir ? resolve(opts.scriptDir) : jailDir;
-    if (baseDir !== jailDir && !baseDir.startsWith(jailDir + sep)) {
-      throw new Error('[use] 主脚本目录必须在牢笼根（importBase）之内');
+    const jailDir = realOrResolve(opts.importBase);
+    const baseDir = opts.scriptDir ? realOrResolve(opts.scriptDir) : jailDir;
+    if (!isWithinJail(baseDir, jailDir)) {
+      throw new Error('[use] 主脚本目录必须在牢笼根（importBase）之内（build 用 --import-root 指定包含主脚本目录的根）');
     }
     const deadline = () => timeoutMs - (Date.now() - started);
     context.use = makeUseApi({ context, baseDir, deadline, imports, jailDir });

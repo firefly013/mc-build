@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -199,6 +199,255 @@ try {
     assert.equal(existsSync(join(root, 'import-error-out.schem')), false, `${file} 编译失败不写出 .schem`);
   }
 
+  // --import-root：工作区布局 <ws>/build/blueprints/house/script.js → ../../library/...（<ws>/build/library）
+  // 以 cwd=house 运行并指定 --import-root=<ws 根> 时允许引用兄弟目录；不传时牢笼根仍是 cwd。
+  const importWsName = 'import-root-workspace';
+  const importWs = join(root, importWsName);
+  const houseDir = join(importWs, 'build', 'blueprints', 'house');
+  const libraryDir = join(importWs, 'build', 'library');
+  mkdirSync(houseDir, { recursive: true });
+  mkdirSync(libraryDir, { recursive: true });
+  const partGrid = createGrid({ x: 2, y: 1, z: 1 });
+  set(partGrid, 0, 0, 0, 'minecraft:stone_bricks');
+  set(partGrid, 1, 0, 0, 'minecraft:stone_bricks');
+  writeFileSync(join(libraryDir, 'part.schem'), writeSchem(partGrid, { dataVersion: 3839 }));
+  writeFileSync(join(libraryDir, 'helper.js'), "return { block: 'gold_block' };\n");
+  writeFileSync(join(houseDir, 'script.js'), [
+    "const helper = use('../../library/helper.js');",
+    "builder.pasteSchem('../../library/part.schem', 0, 0, 0);",
+    "builder.set(0, 1, 0, helper.block);",
+  ].join('\n') + '\n');
+  writeFileSync(join(houseDir, 'escape-use.js'), "use('../../library/helper.js');\nbuilder.set(0, 0, 0, 'stone');\n");
+  writeFileSync(join(houseDir, 'escape-paste.js'), "builder.pasteSchem('../../library/part.schem', 0, 0, 0);\n");
+  writeFileSync(join(root, 'outside-import.js'), "return { block: 'stone' };\n");
+  writeFileSync(join(houseDir, 'escape-above-root.js'), "use('../../../../outside-import.js');\nbuilder.set(0, 0, 0, 'stone');\n");
+
+  // 相对 --import-root 按 CLI 当前目录解析：house → ../../.. = 工作区根
+  const importRootBuild = spawnSync(process.execPath, [
+    cli, 'build', 'script.js', '-o', 'plan.schem', '--mc', '1.20.6', '--no-selfcheck',
+    '--import-root', '../../..', '--json',
+  ], { cwd: houseDir, encoding: 'utf8' });
+  assert.equal(importRootBuild.status, 0, importRootBuild.stderr || importRootBuild.stdout);
+  const importRootSummary = JSON.parse(importRootBuild.stdout);
+  assert.deepEqual(importRootSummary.size, { x: 2, y: 2, z: 1 });
+  assert.equal(importRootSummary.nonAir, 3);
+  assert.equal(importRootSummary.paletteSize, 3);
+  assert.deepEqual(
+    { assets: importRootSummary.paste.assets, placed: importRootSummary.paste.placed, blocked: importRootSummary.paste.blocked },
+    { assets: 1, placed: 2, blocked: 0 },
+  );
+  assert.equal(importRootSummary.out, join(houseDir, 'plan.schem'), '-o 仍相对 CLI 当前目录');
+  assert.equal(existsSync(join(houseDir, 'plan.schem')), true);
+  assert.equal(existsSync(join(importWs, 'plan.schem')), false);
+
+  // 不带 --import-root：默认牢笼根仍是 CLI 当前目录，use() / pasteSchem 越界均退出 1
+  for (const [file, outFile, what] of [
+    ['script.js', 'plan-no-root.schem', 'use'],
+    ['escape-use.js', 'escape-use-no-root.schem', 'use'],
+    ['escape-paste.js', 'escape-paste-no-root.schem', 'pasteSchem'],
+  ]) {
+    const denied = spawnSync(process.execPath, [
+      cli, 'build', file, '-o', outFile, '--mc', '1.20.6', '--no-selfcheck',
+    ], { cwd: houseDir, encoding: 'utf8' });
+    assert.equal(denied.status, 1, `${what} 不带 --import-root：${denied.stderr || denied.stdout}`);
+    assert.match(denied.stderr, /越出牢笼根目录/, denied.stderr);
+    assert.match(denied.stderr, /\.\.\/\.\.\/library\//, denied.stderr);
+    assert.ok(!denied.stderr.includes(root), `${what} 不应泄漏绝对路径：${denied.stderr}`);
+    assert.equal(existsSync(join(houseDir, outFile)), false, `${what} 越界时不写出 .schem`);
+  }
+
+  // 带 --import-root 也不能越出该根：../../../../ 落到工作区外
+  const aboveRoot = spawnSync(process.execPath, [
+    cli, 'build', 'escape-above-root.js', '-o', 'escape-above-root.schem', '--mc', '1.20.6', '--no-selfcheck',
+    '--import-root', '../../..',
+  ], { cwd: houseDir, encoding: 'utf8' });
+  assert.equal(aboveRoot.status, 1, aboveRoot.stderr || aboveRoot.stdout);
+  assert.match(aboveRoot.stderr, /越出牢笼根目录/);
+  assert.match(aboveRoot.stderr, /outside-import\.js/);
+  assert.ok(!aboveRoot.stderr.includes(root), `stderr 不应泄漏绝对路径：${aboveRoot.stderr}`);
+  assert.equal(existsSync(join(houseDir, 'escape-above-root.schem')), false);
+
+  // 主脚本所在目录必须在 --import-root 之内（jsrun 既有检查保持生效）
+  writeFileSync(join(root, 'outside-import-root.js'), "builder.set(0, 0, 0, 'stone');\n");
+  const outsideScript = spawnSync(process.execPath, [
+    cli, 'build', 'outside-import-root.js', '-o', 'outside-import-root.schem', '--mc', '1.20.6', '--no-selfcheck',
+    '--import-root', importWsName,
+  ], { cwd: root, encoding: 'utf8' });
+  assert.equal(outsideScript.status, 1, outsideScript.stderr || outsideScript.stdout);
+  assert.match(outsideScript.stderr, /主脚本目录必须在牢笼根/);
+  assert.match(outsideScript.stderr, /--import-root/);
+  assert.ok(!outsideScript.stderr.includes(root), `stderr 不应泄漏绝对路径：${outsideScript.stderr}`);
+  assert.doesNotMatch(outsideScript.stderr, /^Error:/m);
+  assert.doesNotMatch(outsideScript.stderr, /\n\s+at /);
+  assert.equal(outsideScript.stdout, '');
+  assert.equal(existsSync(join(root, 'outside-import-root.schem')), false);
+
+  // --import-root 缺值 / 空串 / 后接 - 开头参数：按用法错误退出 2
+  for (const extra of [['--import-root'], ['--import-root', ''], ['--import-root', '--json']]) {
+    const badRoot = spawnSync(process.execPath, [
+      cli, 'build', 'script.js', '-o', 'bad-import-root.schem', '--mc', '1.20.6', ...extra,
+    ], { cwd: houseDir, encoding: 'utf8' });
+    assert.equal(badRoot.status, 2, `参数 ${JSON.stringify(extra)} 应退出 2：${badRoot.stderr}`);
+    assert.match(badRoot.stderr, /--import-root 需要目录路径/);
+    assert.equal(badRoot.stdout, '');
+    assert.equal(existsSync(join(houseDir, 'bad-import-root.schem')), false);
+  }
+
+  // --import-root 指向不存在路径 / 普通文件：单行报错退出 1，无绝对路径与堆栈
+  const missingRoot = spawnSync(process.execPath, [
+    cli, 'build', 'script.js', '-o', 'missing-root.schem', '--mc', '1.20.6', '--no-selfcheck',
+    '--import-root', 'no-such-import-root',
+  ], { cwd: houseDir, encoding: 'utf8' });
+  assert.equal(missingRoot.status, 1, missingRoot.stderr || missingRoot.stdout);
+  assert.equal(missingRoot.stderr, 'mc-build: --import-root 目录不存在：no-such-import-root\n');
+  assert.equal(missingRoot.stdout, '');
+  assert.equal(existsSync(join(houseDir, 'missing-root.schem')), false);
+
+  writeFileSync(join(houseDir, 'import-root-is-file'), 'not a directory');
+  const fileRoot = spawnSync(process.execPath, [
+    cli, 'build', 'script.js', '-o', 'file-root.schem', '--mc', '1.20.6', '--no-selfcheck',
+    '--import-root', 'import-root-is-file',
+  ], { cwd: houseDir, encoding: 'utf8' });
+  assert.equal(fileRoot.status, 1, fileRoot.stderr || fileRoot.stdout);
+  assert.equal(fileRoot.stderr, 'mc-build: --import-root 需要目录：import-root-is-file（不是目录）\n');
+  assert.equal(fileRoot.stdout, '');
+  assert.ok(!fileRoot.stderr.includes(root), `stderr 不应泄漏绝对路径：${fileRoot.stderr}`);
+  assert.doesNotMatch(fileRoot.stderr, /^Error:/m);
+  assert.doesNotMatch(fileRoot.stderr, /\n\s+at /);
+  assert.equal(existsSync(join(houseDir, 'file-root.schem')), false);
+
+  // --import-root 指向真实工作区的符号链接：牢笼按真实路径比较，从真实子目录运行可成功引用根内文件
+  const importRootLink = join(root, 'import-root-link');
+  symlinkSync(importWs, importRootLink, 'dir');
+  const symlinkRootBuild = spawnSync(process.execPath, [
+    cli, 'build', 'script.js', '-o', 'symlink-root.schem', '--mc', '1.20.6', '--no-selfcheck',
+    '--import-root', '../../../../import-root-link', '--json',
+  ], { cwd: houseDir, encoding: 'utf8' });
+  assert.equal(symlinkRootBuild.status, 0, symlinkRootBuild.stderr || symlinkRootBuild.stdout);
+  const symlinkRootSummary = JSON.parse(symlinkRootBuild.stdout);
+  assert.deepEqual(symlinkRootSummary.size, { x: 2, y: 2, z: 1 });
+  assert.equal(symlinkRootSummary.nonAir, 3);
+  assert.equal(symlinkRootSummary.paletteSize, 3);
+  assert.equal(existsSync(join(houseDir, 'symlink-root.schem')), true);
+
+  // 脚本路径本身也经过符号链接时，scriptDir 与 importBase 仍按真实路径比较
+  const symlinkScriptBuild = spawnSync(process.execPath, [
+    cli, 'build', '../../../../import-root-link/build/blueprints/house/script.js',
+    '-o', 'symlink-script.schem', '--mc', '1.20.6', '--no-selfcheck',
+    '--import-root', '../../../../import-root-link', '--json',
+  ], { cwd: houseDir, encoding: 'utf8' });
+  assert.equal(symlinkScriptBuild.status, 0, symlinkScriptBuild.stderr || symlinkScriptBuild.stdout);
+  const symlinkScriptSummary = JSON.parse(symlinkScriptBuild.stdout);
+  assert.deepEqual(symlinkScriptSummary.size, { x: 2, y: 2, z: 1 });
+  assert.equal(symlinkScriptSummary.nonAir, 3);
+  assert.equal(existsSync(join(houseDir, 'symlink-script.schem')), true);
+
+  // 符号链接形式的 --import-root 仍拒绝越界
+  const symlinkAboveRoot = spawnSync(process.execPath, [
+    cli, 'build', 'escape-above-root.js', '-o', 'symlink-above-root.schem', '--mc', '1.20.6', '--no-selfcheck',
+    '--import-root', '../../../../import-root-link',
+  ], { cwd: houseDir, encoding: 'utf8' });
+  assert.equal(symlinkAboveRoot.status, 1, symlinkAboveRoot.stderr || symlinkAboveRoot.stdout);
+  assert.match(symlinkAboveRoot.stderr, /越出牢笼根目录/);
+  assert.match(symlinkAboveRoot.stderr, /outside-import\.js/);
+  assert.ok(!symlinkAboveRoot.stderr.includes(root), `stderr 不应泄漏绝对路径：${symlinkAboveRoot.stderr}`);
+  assert.equal(existsSync(join(houseDir, 'symlink-above-root.schem')), false);
+
+  // 牢笼内符号链接按真实路径判定：library/evil 指向导入根外，use() / pasteSchem 都必须拒绝，
+  // 不执行根外文件、不泄漏根外绝对路径、不写出 .schem
+  const outsideDir = join(root, 'outside-symlink-target');
+  mkdirSync(outsideDir);
+  writeFileSync(join(outsideDir, 'evil.js'), "console.log('OUTSIDE_RAN');\nreturn { block: 'bedrock' };\n");
+  const evilGrid = createGrid({ x: 1, y: 1, z: 1 });
+  set(evilGrid, 0, 0, 0, 'minecraft:bedrock');
+  writeFileSync(join(outsideDir, 'part.schem'), writeSchem(evilGrid, { dataVersion: 3839 }));
+  symlinkSync(outsideDir, join(libraryDir, 'evil'), 'dir');
+  writeFileSync(join(houseDir, 'escape-symlink-use.js'), [
+    "const helper = use('../../library/evil/evil.js');",
+    "builder.set(0, 0, 0, helper.block);",
+  ].join('\n') + '\n');
+  writeFileSync(join(houseDir, 'escape-symlink-paste.js'), [
+    "builder.pasteSchem('../../library/evil/part.schem', 0, 0, 0);",
+  ].join('\n') + '\n');
+  for (const [file, outFile, what] of [
+    ['escape-symlink-use.js', 'escape-symlink-use.schem', 'use'],
+    ['escape-symlink-paste.js', 'escape-symlink-paste.schem', 'pasteSchem'],
+  ]) {
+    const escaped = spawnSync(process.execPath, [
+      cli, 'build', file, '-o', outFile, '--mc', '1.20.6', '--no-selfcheck',
+      '--import-root', '../../..',
+    ], { cwd: houseDir, encoding: 'utf8' });
+    assert.equal(escaped.status, 1, `${what} 经符号链接指向根外应退出 1：${escaped.stderr || escaped.stdout}`);
+    assert.match(escaped.stderr, /越出牢笼根目录/, escaped.stderr);
+    assert.match(escaped.stderr, /\.\.\/\.\.\/library\/evil\//, escaped.stderr);
+    assert.ok(!escaped.stderr.includes(outsideDir), `${what} 不应泄漏根外绝对路径：${escaped.stderr}`);
+    assert.ok(!escaped.stderr.includes(root), `${what} 不应泄漏宿主绝对路径：${escaped.stderr}`);
+    assert.ok(!escaped.stdout.includes('OUTSIDE_RAN'), `${what} 不应执行根外文件：${escaped.stdout}`);
+    assert.equal(existsSync(join(houseDir, outFile)), false, `${what} 符号链接越界不写出 .schem`);
+  }
+
+  // 根内符号链接（目录与文件）按真实路径仍在牢笼内：正常允许编译
+  const realLibraryDir = join(libraryDir, 'real');
+  mkdirSync(realLibraryDir);
+  writeFileSync(join(realLibraryDir, 'ok-helper.js'), "return { block: 'diamond_block' };\n");
+  const okGrid = createGrid({ x: 1, y: 1, z: 1 });
+  set(okGrid, 0, 0, 0, 'minecraft:gold_block');
+  writeFileSync(join(realLibraryDir, 'ok-part.schem'), writeSchem(okGrid, { dataVersion: 3839 }));
+  symlinkSync(realLibraryDir, join(libraryDir, 'ok'), 'dir');
+  symlinkSync(join(realLibraryDir, 'ok-helper.js'), join(libraryDir, 'ok-file.js'));
+  writeFileSync(join(houseDir, 'inside-symlink.js'), [
+    "const a = use('../../library/ok/ok-helper.js');",
+    "const b = use('../../library/ok-file.js');",
+    "if (a.block !== b.block) throw new Error('helper mismatch');",
+    "builder.pasteSchem('../../library/ok/ok-part.schem', 0, 0, 0);",
+    "builder.set(0, 1, 0, a.block);",
+  ].join('\n') + '\n');
+  const insideSymlink = spawnSync(process.execPath, [
+    cli, 'build', 'inside-symlink.js', '-o', 'inside-symlink.schem', '--mc', '1.20.6', '--no-selfcheck',
+    '--import-root', '../../..', '--json',
+  ], { cwd: houseDir, encoding: 'utf8' });
+  assert.equal(insideSymlink.status, 0, insideSymlink.stderr || insideSymlink.stdout);
+  const insideSymlinkSummary = JSON.parse(insideSymlink.stdout);
+  assert.deepEqual(insideSymlinkSummary.size, { x: 1, y: 2, z: 1 });
+  assert.equal(insideSymlinkSummary.nonAir, 2);
+  assert.equal(existsSync(join(houseDir, 'inside-symlink.schem')), true);
+
+  // --import-root 目录不可读（chmod 000 / 111）：单行报错退出 1，无绝对路径与堆栈
+  if (typeof process.getuid === 'function' && process.getuid() !== 0) {
+    const lockedImportRoot = join(houseDir, 'locked-import-root');
+    mkdirSync(lockedImportRoot);
+    for (const mode of [0o000, 0o111]) {
+      chmodSync(lockedImportRoot, mode);
+      let readable = true;
+      try {
+        readdirSync(lockedImportRoot);
+      } catch {
+        readable = false;
+      }
+      try {
+        if (!readable) {
+          const lockedRoot = spawnSync(process.execPath, [
+            cli, 'build', 'script.js', '-o', 'locked-root.schem', '--mc', '1.20.6', '--no-selfcheck',
+            '--import-root', './locked-import-root',
+          ], { cwd: houseDir, encoding: 'utf8' });
+          assert.equal(lockedRoot.status, 1, `chmod ${mode.toString(8)}: ${lockedRoot.stderr || lockedRoot.stdout}`);
+          assert.ok(
+            lockedRoot.stderr.startsWith('mc-build: --import-root 无法读取目录 ./locked-import-root：'),
+            lockedRoot.stderr,
+          );
+          assert.equal(lockedRoot.stderr.trim().split('\n').length, 1, `错误应为单行：${lockedRoot.stderr}`);
+          assert.ok(!lockedRoot.stderr.includes(root), `stderr 不应泄漏绝对路径：${lockedRoot.stderr}`);
+          assert.doesNotMatch(lockedRoot.stderr, /^Error:/m);
+          assert.doesNotMatch(lockedRoot.stderr, /\n\s+at /);
+          assert.equal(lockedRoot.stdout, '');
+          assert.equal(existsSync(join(houseDir, 'locked-root.schem')), false);
+        }
+      } finally {
+        chmodSync(lockedImportRoot, 0o700);
+      }
+    }
+  }
+
   // --manifest 只支持 build 与 preview；其它命令明确报错
   for (const badArgs of [
     ['check', schem, '--manifest', join(root, 'ignored-manifest.json')],
@@ -213,6 +462,25 @@ try {
     assert.match(rejected.stderr, /--manifest 只支持 build 与 preview/);
   }
   assert.equal(existsSync(join(root, 'ignored-manifest.json')), false);
+
+  // --import-root 只支持 build；其它命令明确报错且不执行命令
+  for (const badArgs of [
+    ['preview', relSchem, '-o', 'ignored-import-root.png', '--import-root', importWsName],
+    ['check', schem, '--import-root', importWsName],
+    ['assets', root, '--import-root', importWsName],
+    ['emit', schem, '--import-root', importWsName],
+    ['preview', relSchem, '-o', 'ignored-import-root.png', '--import-root=some-dir'],
+    ['check', schem, `--import-root=${importWsName}`],
+    ['tutorial', '--import-root', importWsName],
+    ['tutorial', 'build', '--import-root', importWsName],
+    ['help', 'build', '--import-root', importWsName],
+  ]) {
+    const rejected = spawnSync(process.execPath, [cli, ...badArgs], { cwd: root, encoding: 'utf8' });
+    assert.equal(rejected.status, 2, `应退出 2：${badArgs.join(' ')}\n${rejected.stderr}`);
+    assert.match(rejected.stderr, /--import-root 只支持 build/);
+    assert.equal(rejected.stdout, '', `被拒命令不输出执行结果：${badArgs.join(' ')}`);
+  }
+  assert.equal(existsSync(join(root, 'ignored-import-root.png')), false);
 
   // --manifest 写失败（目标已是目录）：明确报错、退出 1、不打印堆栈；已写出的产物不回滚
   const manifestDirTarget = join(root, 'manifest-target-dir');

@@ -6,7 +6,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -16,7 +16,11 @@ import { createGrid, set as gridSet } from '../src/ir.mjs';
 import { VoxelBuilder } from '../src/voxelbuilder.mjs';
 
 const FIX = mkdtempSync(join(tmpdir(), 'mc-build-imports-'));
-process.on('exit', () => rmSync(FIX, { recursive: true, force: true }));
+const OUTSIDE = mkdtempSync(join(tmpdir(), 'mc-build-imports-outside-'));
+process.on('exit', () => {
+  rmSync(FIX, { recursive: true, force: true });
+  rmSync(OUTSIDE, { recursive: true, force: true });
+});
 const DV = 3839;
 
 /* ---- 夹具（每次在临时目录生成，不写仓库） ---- */
@@ -114,6 +118,63 @@ test('use()：循环 / 越界 / 绝对路径 / 缺文件 / 执行失败，全部
 
 test('use()：不传 importBase 给明确指引，而不是 ReferenceError', () => {
   mustThrow(() => runJsScript("use('./x.js');", { dataVersion: DV }), /importBase|没有启用跨文件导入/, 'no base');
+});
+
+/* ---- 路径牢笼：根内符号链接按真实路径判定 ---- */
+
+const evilDir = join(FIX, 'evil-link');
+writeFileSync(join(OUTSIDE, 'evil.js'), "return { block: 'bedrock' };\n");
+const evilGrid = createGrid({ x: 1, y: 1, z: 1 });
+gridSet(evilGrid, 0, 0, 0, 'minecraft:bedrock');
+writeFileSync(join(OUTSIDE, 'evil.schem'), writeSchem(evilGrid, { dataVersion: DV }));
+writeFileSync(join(OUTSIDE, 'evil.png'), 'not a png');
+writeFileSync(join(OUTSIDE, 'evil.obj'), 'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n');
+symlinkSync(OUTSIDE, evilDir, 'dir');
+
+test('符号链接越界：use / pasteSchem / drawImage / importMesh 经指向根外的符号链接一律拒绝', () => {
+  for (const [label, code, what] of [
+    ['use', "use('./evil-link/evil.js');", 'use'],
+    ['pasteSchem', "builder.pasteSchem('./evil-link/evil.schem', 0, 0, 0);", 'pasteSchem'],
+    ['drawImage', "builder.drawImage('./evil-link/evil.png', 0, 0);", 'drawImage'],
+    ['importMesh', "builder.importMesh('./evil-link/evil.obj', 0, 0);", 'importMesh'],
+  ]) {
+    assert.throws(
+      () => runJsScript(code, { dataVersion: DV, importBase: FIX }),
+      (err) => {
+        assert.ok(err instanceof Error, `${label}: 抛的不是 Error 而是 ${err}`);
+        assert.match(err.message, new RegExp(`\\[${what}\\] 只能引用牢笼内的文件`), `${label}: ${err.message}`);
+        assert.match(err.message, /越出牢笼根目录/, `${label}: ${err.message}`);
+        assert.ok(!err.message.includes(OUTSIDE), `${label} 不应泄漏根外绝对路径：${err.message}`);
+        return true;
+      },
+      label,
+    );
+  }
+});
+
+test('符号链接越界：经指向根外的符号链接引用不存在的文件也拒绝（最近祖先真实路径校验）', () => {
+  for (const code of [
+    "use('./evil-link/missing.js');",
+    "builder.pasteSchem('./evil-link/missing.schem', 0, 0, 0);",
+  ]) {
+    mustThrow(
+      () => runJsScript(code, { dataVersion: DV, importBase: FIX }),
+      /越出牢笼根目录/,
+      code,
+    );
+  }
+});
+
+const okLink = join(FIX, 'ok-link');
+mkdirSync(join(FIX, 'real-lib'));
+writeFileSync(join(FIX, 'real-lib', 'helper.js'), "return { block: 'gold_block' };\n");
+symlinkSync(join(FIX, 'real-lib'), okLink, 'dir');
+test('符号链接根内：指向牢笼内的符号链接仍允许引用', () => {
+  const grid = runJsScript(
+    "const helper = use('./ok-link/helper.js');\nbuilder.set(0, 0, 0, helper.block);\n",
+    { dataVersion: DV, importBase: FIX },
+  );
+  assert.ok(grid.palette.includes('minecraft:gold_block'));
 });
 
 test('use()：确定性——同脚本重跑逐格一致', () => {
